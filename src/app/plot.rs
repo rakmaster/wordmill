@@ -8,6 +8,14 @@ use super::*;
 use crate::model::{Book, Node, NodeKind};
 use std::collections::BTreeMap;
 
+/// The two halves of the Plot tab.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PlotView {
+    #[default]
+    Plotlines,
+    Snowflake,
+}
+
 /// Muted colours for plotlines, one per plotline in list order.
 const PLOT_COLORS: [Color32; 8] = [
     Color32::from_rgb(0xB8, 0x55, 0x38),
@@ -133,8 +141,16 @@ impl App {
         let counts = self.book.plotline_counts();
         let descriptions: HashMap<NodeId, String> =
             self.book.plotlines.iter().map(|p| (p.id, p.description.clone())).collect();
+        let mut view = self.plot_view;
         egui::Panel::top("plot_toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
+                ui.selectable_value(&mut view, PlotView::Plotlines, "Plotlines");
+                ui.selectable_value(&mut view, PlotView::Snowflake, "Snowflake")
+                    .on_hover_text("Plan the book step by step, from one sentence to a list of scenes");
+                ui.separator();
+                if view == PlotView::Snowflake {
+                    return;
+                }
                 if let Some(f) = self.outline_filter_ui(ui) {
                     outline.push(OutlineAction::Filter(f));
                 }
@@ -146,6 +162,13 @@ impl App {
                 });
             });
         });
+        if view != self.plot_view {
+            self.plot_view = view;
+        }
+        if view == PlotView::Snowflake {
+            self.snowflake_ui(ui);
+            return;
+        }
         egui::CentralPanel::default().show(ui, |ui| {
             if choices.is_empty() {
                 self.plot_empty(ui, &mut acts);

@@ -12,6 +12,21 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-06
+
+### Added
+
+- **Snowflake worksheet.** The Plot tab now switches between **Plotlines** and **Snowflake**: Randy Ingermanson's Snowflake Method as ten steps, each growing out of the one before, with a short guide for each and a link to his site.
+  - **One sentence, One paragraph, One page and Four pages** are saved with the book. Each shows the step before it, to grow from.
+  - **Characters** asks for a storyline, motivation, goal, conflict and epiphany for each character. They're saved as facts on the character, so they're on the Characters page too. **Character synopses** is each character's synopsis, and **Character charts** sums up each character with a button to open them in Characters.
+  - **Scene list** is your outline: rename sections in place or add one at the end. **Scene descriptions** edits each section's synopsis.
+  - **Write** opens the first section.
+  - A filled dot beside a step shows it has something in it.
+
+### Changed
+
+- **Book format version 14.** The worksheet's summaries are saved in the book. A book saved by this version and opened in an older Wordmill opens without its file path, so Save there asks for a new file instead of dropping them.
+
 ## [0.7.2] - 2026-12-06
 
 ### Added
@@ -379,7 +394,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/rakmaster/wordmill/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/rakmaster/wordmill/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/rakmaster/wordmill/compare/v0.6.9...v0.7.1
 [0.6.9]: https://github.com/rakmaster/wordmill/compare/v0.6.8...v0.6.9

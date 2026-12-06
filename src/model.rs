@@ -123,6 +123,27 @@ pub struct Plotline {
     pub description: String,
 }
 
+/// The book-wide steps of the Snowflake worksheet, each growing out of the
+/// one before: a sentence, a paragraph, a page, then four pages. The
+/// character and scene steps use the Characters entries and the outline.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Snowflake {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sentence: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub paragraph: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub page: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub long: String,
+}
+
+impl Snowflake {
+    pub fn is_empty(&self) -> bool {
+        *self == Snowflake::default()
+    }
+}
+
 /// One step on the book's timeline, in the order things happen in the story
 /// rather than the order they're told. `when` is the writer's own words,
 /// such as "Day 3, dawn" or "Spring 1605".
@@ -309,6 +330,32 @@ fn name_terms(name: &str, aliases: &str) -> Vec<String> {
 }
 
 impl Character {
+    /// The value of the fact called `key` (any case), or "".
+    pub fn fact(&self, key: &str) -> &str {
+        self.facts.iter().find(|f| f.key.trim().eq_ignore_ascii_case(key)).map_or("", |f| f.value.as_str())
+    }
+
+    /// Set the fact called `key`, adding it if it's new and dropping it if
+    /// the value is blank. Returns whether anything changed.
+    pub fn set_fact(&mut self, key: &str, value: &str) -> bool {
+        let at = self.facts.iter().position(|f| f.key.trim().eq_ignore_ascii_case(key));
+        match (at, value.trim().is_empty()) {
+            (Some(i), true) => {
+                self.facts.remove(i);
+                true
+            }
+            (Some(i), false) if self.facts[i].value != value => {
+                self.facts[i].value = value.to_string();
+                true
+            }
+            (None, false) => {
+                self.facts.push(Fact { key: key.to_string(), value: value.to_string() });
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The name followed by every alias, trimmed and non-empty.
     pub fn terms(&self) -> Vec<String> {
         name_terms(&self.name, &self.aliases)
@@ -641,8 +688,8 @@ pub enum DropPos {
 /// 3: the book-length target. 4: the writing log. 5: the target date.
 /// 6: section status. 7: section point of view. 8: section labels.
 /// 9: facts and who's here. 10: dismissed story checks. 11: front and back
-/// matter. 12: plotlines. 13: the timeline.
-pub const FORMAT_VERSION: u32 = 13;
+/// matter. 12: plotlines. 13: the timeline. 14: the Snowflake worksheet.
+pub const FORMAT_VERSION: u32 = 14;
 
 /// Optional writing goals for a book. Each is off until the author sets it,
 /// and they only ever describe what has been written, never what hasn't.
@@ -758,6 +805,9 @@ pub struct Book {
     /// The story's timeline, earliest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub timeline: Vec<Moment>,
+    /// The Snowflake worksheet's book-wide summaries.
+    #[serde(default, skip_serializing_if = "Snowflake::is_empty")]
+    pub snowflake: Snowflake,
     next_id: NodeId,
 }
 
@@ -779,6 +829,7 @@ impl Default for Book {
             dismissed_checks: Vec::new(),
             plotlines: Vec::new(),
             timeline: Vec::new(),
+            snowflake: Snowflake::default(),
             next_id: 1,
         };
         book.add_child(None, "Chapter 1");
@@ -1856,6 +1907,13 @@ mod tests {
         assert_eq!(b.dismissed_checks, vec!["variant:5:Mra".to_string()]);
         assert_eq!(b.find(1).unwrap().kind(), NodeKind::Front);
         assert_eq!(b.find(3).unwrap().kind(), NodeKind::Back);
+        // 0.7.2: format 13, the timeline.
+        let tl = r#","timeline":[{"id":7,"when":"Day 1","type":"section","section":1},{"id":8,"type":"event","title":"Backstory"}]"#;
+        let (b, newer) = parse_book(&book(13, r#"{"id":1,"title":"One"}"#, tl)).unwrap();
+        assert!(!newer);
+        assert_eq!(b.timeline.len(), 2);
+        assert_eq!(b.moment_of(1), Some(7));
+        assert_eq!(b.timeline[0].when, "Day 1");
         // 0.7.1: format 12, plotlines.
         let (b, newer) = parse_book(&book(12, r#"{"id":1,"title":"One","plot":{"7":"a note"}}"#, "")).unwrap();
         assert!(!newer);
@@ -1907,6 +1965,26 @@ mod tests {
         // A book without plotlines doesn't mention them.
         let json = serde_json::to_string(&Book::default()).unwrap();
         assert!(!json.contains("plot"));
+    }
+
+    #[test]
+    fn snowflake_is_saved_and_character_steps_use_facts() {
+        let mut b = Book::default();
+        b.snowflake.sentence = "A gentleman reads too much and rides out to right wrongs.".into();
+        let json = serde_json::to_string(&b).unwrap();
+        let (back, _) = parse_book(&json).unwrap();
+        assert_eq!(back.snowflake, b.snowflake);
+        assert!(!serde_json::to_string(&Book::default()).unwrap().contains("snowflake"));
+        let mut c = Character::default();
+        c.facts.push(Fact { key: "Goal".into(), value: "fame".into() });
+        assert_eq!(c.fact("goal"), "fame");
+        assert!(c.set_fact("goal", "glory"));
+        assert!(!c.set_fact("goal", "glory"));
+        assert!(c.set_fact("epiphany", "they were windmills"));
+        assert_eq!(c.facts.len(), 2);
+        assert!(c.set_fact("goal", "  "));
+        assert_eq!(c.fact("goal"), "");
+        assert_eq!(c.facts.len(), 1);
     }
 
     #[test]

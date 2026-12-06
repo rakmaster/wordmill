@@ -276,6 +276,7 @@ mod bible;
 mod checks;
 mod header;
 mod plot;
+mod snowflake;
 mod timeline;
 use outline_filter::Filter;
 mod import_export;
@@ -421,6 +422,12 @@ pub struct App {
     timeline_focus: bool,
     /// Scroll the selected moment into view next frame.
     timeline_scroll: bool,
+    /// Plotlines or Snowflake, in the Plot tab.
+    plot_view: plot::PlotView,
+    /// The Snowflake step on screen.
+    sf_step: usize,
+    /// The Snowflake field being typed in, so typing there is one undo step.
+    sf_typing: Option<snowflake::SfField>,
     pending: Option<Pending>,
     allow_close: bool,
     autosave: autosave::Timer,
@@ -560,6 +567,9 @@ impl App {
             timeline_typing: None,
             timeline_focus: false,
             timeline_scroll: false,
+            plot_view: plot::PlotView::default(),
+            sf_step: 0,
+            sf_typing: None,
             pending: None,
             allow_close: false,
             autosave: autosave::Timer::default(),
