@@ -22,6 +22,8 @@ pub enum Icon {
     Label,
     /// Plotlines: three threads that cross.
     Plotline,
+    /// Timeline: a line of events running down, each with a dot and a mark.
+    Timeline,
 }
 
 pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -123,6 +125,13 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
                     .collect(),
                 stroke,
             ));
+        }
+        Icon::Timeline => {
+            p.add(line(&[(4.0, 1.5), (4.0, 14.5)]));
+            for y in [3.5, 8.0, 12.5] {
+                p.circle_filled(at(4.0, y), 1.6 * u, color);
+                p.add(line(&[(7.5, y), (14.5, y)]));
+            }
         }
         Icon::Thumbnails => {
             boxed(1.5, 2.5, 14.5, 13.5, 1.5);

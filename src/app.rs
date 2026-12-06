@@ -166,18 +166,20 @@ enum Side {
     Text,
     Characters,
     World,
+    Timeline,
     Audio,
     History,
 }
 
 impl Side {
-    const ALL: [Side; 5] = [Side::Text, Side::Characters, Side::World, Side::Audio, Side::History];
+    const ALL: [Side; 6] = [Side::Text, Side::Characters, Side::World, Side::Timeline, Side::Audio, Side::History];
 
     fn label(self) -> &'static str {
         match self {
             Side::Text => "Text",
             Side::Characters => "Characters",
             Side::World => "Background",
+            Side::Timeline => "Timeline",
             Side::Audio => "Audio setup",
             Side::History => "History",
         }
@@ -274,6 +276,7 @@ mod bible;
 mod checks;
 mod header;
 mod plot;
+mod timeline;
 use outline_filter::Filter;
 mod import_export;
 mod preferences;
@@ -410,6 +413,14 @@ pub struct App {
     plot_rename: Option<(NodeId, String, bool)>,
     /// How far the plot grid is scrolled sideways, so its header follows.
     plot_scroll_x: f32,
+    /// The timeline moment open for editing.
+    timeline_sel: Option<NodeId>,
+    /// The timeline field being typed in, so typing there is one undo step.
+    timeline_typing: Option<(NodeId, timeline::TlField)>,
+    /// Put the cursor in the selected moment's first field next frame.
+    timeline_focus: bool,
+    /// Scroll the selected moment into view next frame.
+    timeline_scroll: bool,
     pending: Option<Pending>,
     allow_close: bool,
     autosave: autosave::Timer,
@@ -545,6 +556,10 @@ impl App {
             plot_edit: None,
             plot_rename: None,
             plot_scroll_x: 0.0,
+            timeline_sel: None,
+            timeline_typing: None,
+            timeline_focus: false,
+            timeline_scroll: false,
             pending: None,
             allow_close: false,
             autosave: autosave::Timer::default(),
@@ -2377,6 +2392,7 @@ impl App {
                     Side::Text => Icon::Text,
                     Side::Characters => Icon::Characters,
                     Side::World => Icon::Background,
+                    Side::Timeline => Icon::Timeline,
                     Side::Audio => Icon::Audio,
                     Side::History => Icon::History,
                 };
@@ -2496,6 +2512,7 @@ impl App {
             Side::Text => acts = self.outline_ui(ui, true),
             Side::Characters => self.character_list_ui(ui),
             Side::World => self.world_list_ui(ui),
+            Side::Timeline => self.timeline_list_ui(ui),
             Side::Audio => match self.audio_page {
                 AudioPage::Setup => {
                     let before = self.selected_char;
@@ -2584,6 +2601,7 @@ impl App {
                 },
                 Side::Characters => self.characters_ui(ui),
                 Side::World => self.world_ui(ui, fmt),
+                Side::Timeline => self.timeline_ui(ui),
                 Side::Audio => {
                     ui.horizontal(|ui| {
                         ui.selectable_value(&mut self.audio_page, AudioPage::Setup, "Setup");
