@@ -123,6 +123,36 @@ pub struct Plotline {
     pub description: String,
 }
 
+/// One step on the book's timeline, in the order things happen in the story
+/// rather than the order they're told. `when` is the writer's own words,
+/// such as "Day 3, dawn" or "Spring 1605".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Moment {
+    pub id: NodeId,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub when: String,
+    #[serde(flatten)]
+    pub what: MomentKind,
+}
+
+/// What happens at a moment: one of the book's sections, or an event that
+/// isn't written as a section (backstory, something offstage), which may
+/// point to the section where it's told or remembered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum MomentKind {
+    Section {
+        section: NodeId,
+    },
+    Event {
+        title: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        section: Option<NodeId>,
+    },
+}
+
 /// A label as it should be stored: trimmed, and spelled the way the book
 /// already spells it if it's in use in any case. `None` if it's blank.
 pub fn canonical_label(existing: &[(String, usize)], label: &str) -> Option<String> {
@@ -611,8 +641,8 @@ pub enum DropPos {
 /// 3: the book-length target. 4: the writing log. 5: the target date.
 /// 6: section status. 7: section point of view. 8: section labels.
 /// 9: facts and who's here. 10: dismissed story checks. 11: front and back
-/// matter. 12: plotlines.
-pub const FORMAT_VERSION: u32 = 12;
+/// matter. 12: plotlines. 13: the timeline.
+pub const FORMAT_VERSION: u32 = 13;
 
 /// Optional writing goals for a book. Each is off until the author sets it,
 /// and they only ever describe what has been written, never what hasn't.
@@ -725,6 +755,9 @@ pub struct Book {
     /// The book's plotlines, in the order they're shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plotlines: Vec<Plotline>,
+    /// The story's timeline, earliest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timeline: Vec<Moment>,
     next_id: NodeId,
 }
 
@@ -745,6 +778,7 @@ impl Default for Book {
             goals: Goals::default(),
             dismissed_checks: Vec::new(),
             plotlines: Vec::new(),
+            timeline: Vec::new(),
             next_id: 1,
         };
         book.add_child(None, "Chapter 1");
@@ -986,6 +1020,57 @@ impl Book {
         id
     }
 
+    /// Put a section on the timeline, after the moment `after` (or at the
+    /// end). Parts and sections already on it are refused.
+    pub fn add_section_moment(&mut self, section: NodeId, after: Option<NodeId>) -> Option<NodeId> {
+        if self.find(section)?.kind() == NodeKind::Part || self.moment_of(section).is_some() {
+            return None;
+        }
+        Some(self.insert_moment(MomentKind::Section { section }, after))
+    }
+
+    /// Add an event that isn't a section, after the moment `after` (or at the end).
+    pub fn add_event(&mut self, title: &str, after: Option<NodeId>) -> NodeId {
+        self.insert_moment(MomentKind::Event { title: title.into(), note: String::new(), section: None }, after)
+    }
+
+    fn insert_moment(&mut self, what: MomentKind, after: Option<NodeId>) -> NodeId {
+        let id = self.next_id;
+        self.next_id += 1;
+        let at = after
+            .and_then(|a| self.timeline.iter().position(|m| m.id == a))
+            .map_or(self.timeline.len(), |i| i + 1);
+        self.timeline.insert(at, Moment { id, when: String::new(), what });
+        id
+    }
+
+    /// Take a moment off the timeline. A section stays in the book.
+    pub fn remove_moment(&mut self, id: NodeId) -> bool {
+        let before = self.timeline.len();
+        self.timeline.retain(|m| m.id != id);
+        self.timeline.len() != before
+    }
+
+    /// Move a moment to just before the moment `before`, or to the end.
+    pub fn move_moment(&mut self, id: NodeId, before: Option<NodeId>) -> bool {
+        if before == Some(id) {
+            return false;
+        }
+        let Some(from) = self.timeline.iter().position(|m| m.id == id) else { return false };
+        let m = self.timeline.remove(from);
+        let to = before.and_then(|b| self.timeline.iter().position(|m| m.id == b)).unwrap_or(self.timeline.len());
+        self.timeline.insert(to, m);
+        to != from
+    }
+
+    /// The timeline moment that places this section, if any.
+    pub fn moment_of(&self, section: NodeId) -> Option<NodeId> {
+        self.timeline
+            .iter()
+            .find(|m| matches!(m.what, MomentKind::Section { section: s } if s == section))
+            .map(|m| m.id)
+    }
+
     /// Delete a plotline and take every section out of it, notes and all.
     pub fn remove_plotline(&mut self, id: NodeId) -> bool {
         let before = self.plotlines.len();
@@ -1147,6 +1232,7 @@ impl Book {
                 // Parts are headings in the Plot grid, not plotline beats.
                 if kind == NodeKind::Part {
                     n.plot.clear();
+                    self.timeline.retain(|m| !matches!(m.what, MomentKind::Section { section } if section == id));
                 }
                 true
             }
@@ -1770,6 +1856,10 @@ mod tests {
         assert_eq!(b.dismissed_checks, vec!["variant:5:Mra".to_string()]);
         assert_eq!(b.find(1).unwrap().kind(), NodeKind::Front);
         assert_eq!(b.find(3).unwrap().kind(), NodeKind::Back);
+        // 0.7.1: format 12, plotlines.
+        let (b, newer) = parse_book(&book(12, r#"{"id":1,"title":"One","plot":{"7":"a note"}}"#, "")).unwrap();
+        assert!(!newer);
+        assert_eq!(b.roots[0].plot[&7], "a note");
         // 0.6.9: format 11, front and back matter stored as set.
         let (b, _) = parse_book(&book(11, r#"{"id":1,"title":"One"},{"id":2,"title":"Coda","kind":"Front"}"#, "")).unwrap();
         assert_eq!(b.find(2).unwrap().kind(), NodeKind::Front);
@@ -1817,6 +1907,41 @@ mod tests {
         // A book without plotlines doesn't mention them.
         let json = serde_json::to_string(&Book::default()).unwrap();
         assert!(!json.contains("plot"));
+    }
+
+    #[test]
+    fn timeline_keeps_story_order_apart_from_the_outline() {
+        let mut b = Book::default();
+        let one = b.roots[0].id;
+        let two = b.add_child(None, "Two").unwrap();
+        let a = b.add_section_moment(two, None).unwrap();
+        assert!(b.add_section_moment(two, None).is_none(), "already on it");
+        assert!(b.add_section_moment(999, None).is_none(), "no such section");
+        // Backstory goes first; a section added after it lands in between.
+        let back = b.add_event("The knight reads his books", None);
+        assert!(b.move_moment(back, Some(a)));
+        assert!(!b.move_moment(back, Some(a)), "already there");
+        assert!(!b.move_moment(back, Some(back)));
+        let c = b.add_section_moment(one, Some(back)).unwrap();
+        let order: Vec<NodeId> = b.timeline.iter().map(|m| m.id).collect();
+        assert_eq!(order, [back, c, a]);
+        assert_eq!(b.moment_of(one), Some(c));
+        // Saved and read back, labels and links included.
+        b.timeline[0].when = "Years before".into();
+        if let MomentKind::Event { section, .. } = &mut b.timeline[0].what {
+            *section = Some(one);
+        }
+        let json = serde_json::to_string(&b).unwrap();
+        let (back_in, _) = parse_book(&json).unwrap();
+        assert_eq!(back_in.timeline, b.timeline);
+        // Off the timeline, the section stays in the book; becoming a Part takes it off.
+        assert!(b.remove_moment(c));
+        assert!(b.find(one).is_some());
+        b.set_kind(two, NodeKind::Part);
+        assert!(b.moment_of(two).is_none());
+        assert!(b.add_section_moment(two, None).is_none(), "parts aren't moments");
+        let json = serde_json::to_string(&Book::default()).unwrap();
+        assert!(!json.contains("timeline"));
     }
 
     #[test]

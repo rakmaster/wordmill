@@ -12,6 +12,22 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-06
+
+### Added
+
+- **Timeline.** The story in the order things happen, apart from the order you tell it. Click the new **Timeline** icon on the left rail (between Background and Audio).
+  - Tick a section in the list to put it on the timeline, and untick it to take it off. The section stays in the book either way. Parts are headings and can't be placed.
+  - **+ Event** adds something that happens in the story but isn't a section, such as backstory or events offstage. Give it a name and notes, and choose **Told in** to note the section where it's told or remembered.
+  - Click a moment to give it a **When** in your own words, such as "Day 3, dawn" or "Spring 1605". It's shown to the left of the line.
+  - Drag moments into order, or right-click for **Move earlier** and **Move later**. New moments go after the selected one, or at the end.
+  - Sections are solid dots and events are rings. Section cards show their synopsis and plotline colours. Double-click a section, or use **Open section**, to go to its text.
+  - A section in the trash leaves the timeline and comes back to the same place if you restore it.
+
+### Changed
+
+- **Book format version 13.** The timeline is saved in the book. A book saved by this version and opened in an older Wordmill opens without its file path, so Save there asks for a new file instead of dropping it.
+
 ## [0.7.1] - 2026-12-04
 
 ### Added
@@ -363,7 +379,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/rakmaster/wordmill/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/rakmaster/wordmill/compare/v0.6.9...v0.7.1
 [0.6.9]: https://github.com/rakmaster/wordmill/compare/v0.6.8...v0.6.9
 [0.6.8]: https://github.com/rakmaster/wordmill/compare/v0.6.7...v0.6.8
