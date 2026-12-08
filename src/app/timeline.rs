@@ -274,7 +274,7 @@ impl App {
                 "Click to edit, drag to move"
             };
             let resp = if dragged.is_none() { resp.on_hover_text(hover) } else { resp };
-            resp.context_menu(|ui| self.moment_menu(ui, position.0, position.1, acts));
+            resp.context_menu(|ui| Self::moment_menu(ui, position.0, position.1, acts));
         }
         if selected && std::mem::take(&mut self.timeline_scroll) {
             ui.scroll_to_rect(rect, Some(Align::Center));
@@ -424,7 +424,7 @@ impl App {
         }
     }
 
-    fn moment_menu(&self, ui: &mut egui::Ui, entries: &[Entry], pos: usize, acts: &mut Vec<TlAct>) {
+    fn moment_menu(ui: &mut egui::Ui, entries: &[Entry], pos: usize, acts: &mut Vec<TlAct>) {
         let e = &entries[pos];
         if ui.add_enabled(pos > 0, egui::Button::new("Move earlier")).clicked() {
             acts.push(TlAct::Move(e.id, Some(entries[pos - 1].id)));
@@ -452,11 +452,11 @@ impl App {
     }
 
     fn timeline_apply(&mut self, a: TlAct) {
-        let set = |b: &mut Book, id: NodeId, f: &mut dyn FnMut(&mut crate::model::Moment)| {
-            if let Some(m) = b.timeline.iter_mut().find(|m| m.id == id) {
-                f(m);
+        fn edit_moment(book: &mut Book, id: NodeId, edit: impl FnOnce(&mut crate::model::Moment)) {
+            if let Some(moment) = book.timeline.iter_mut().find(|moment| moment.id == id) {
+                edit(moment);
             }
-        };
+        }
         match a {
             TlAct::AddEvent => {
                 self.snapshot();
@@ -466,15 +466,11 @@ impl App {
                 self.dirty = true;
             }
             TlAct::Place(section, true) => {
-                self.snapshot();
-                match self.book.add_section_moment(section, self.timeline_sel) {
-                    Some(id) => {
-                        self.timeline_select(Some(id));
-                        self.dirty = true;
-                    }
-                    None => {
-                        self.undo.pop();
-                    }
+                let before = self.book.clone();
+                if let Some(id) = self.book.add_section_moment(section, self.timeline_sel) {
+                    self.record_undo(before);
+                    self.timeline_select(Some(id));
+                    self.dirty = true;
                 }
             }
             TlAct::Place(section, false) => {
@@ -488,27 +484,27 @@ impl App {
             TlAct::Open(section) => self.apply(OutlineAction::Open(section)),
             TlAct::When(id, text) => {
                 self.timeline_typing(id, TlField::When);
-                set(&mut self.book, id, &mut |m| m.when = text.clone());
+                edit_moment(&mut self.book, id, |m| m.when = text);
             }
             TlAct::Title(id, text) => {
                 self.timeline_typing(id, TlField::Title);
-                set(&mut self.book, id, &mut |m| {
+                edit_moment(&mut self.book, id, |m| {
                     if let MomentKind::Event { title, .. } = &mut m.what {
-                        *title = text.clone();
+                        *title = text;
                     }
                 });
             }
             TlAct::Note(id, text) => {
                 self.timeline_typing(id, TlField::Note);
-                set(&mut self.book, id, &mut |m| {
+                edit_moment(&mut self.book, id, |m| {
                     if let MomentKind::Event { note, .. } = &mut m.what {
-                        *note = text.clone();
+                        *note = text;
                     }
                 });
             }
             TlAct::TellIn(id, to) => {
                 self.snapshot();
-                set(&mut self.book, id, &mut |m| {
+                edit_moment(&mut self.book, id, |m| {
                     if let MomentKind::Event { section, .. } = &mut m.what {
                         *section = to;
                     }
