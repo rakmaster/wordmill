@@ -12,6 +12,13 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-08
+
+### Changed
+
+- Bold, Italic, and Underline buttons highlight whenever the caret or any part of the selection uses that style. The paragraph menu displays the current style and highlights its item in the menu.
+- Bold, italic, and underline markers are hidden in the editor. Caret movement, selection, and clipboard operations use the visible words while book files retain the formatting.
+
 ## [0.9.1] - 2026-12-08
 
 ### Changed
@@ -471,7 +478,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/rakmaster/wordmill/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/rakmaster/wordmill/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/rakmaster/wordmill/compare/v0.8.5...v0.9.0
 [0.8.5]: https://github.com/rakmaster/wordmill/compare/v0.8.4...v0.8.5

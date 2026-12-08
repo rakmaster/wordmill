@@ -341,13 +341,13 @@ impl App {
         }
     }
 
-    fn format_bar(ui: &mut egui::Ui) -> (Option<FormatCmd>, bool) {
+    fn format_bar(ui: &mut egui::Ui, state: editor::FormattingState) -> (Option<FormatCmd>, bool) {
         let mut fmt = None;
         let mut pointer_on_menu = false;
         let toolbar = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.add_space(2.0);
-            for (label, cmd, hover) in [
+            for (i, (label, cmd, hover)) in [
                 // In the book's serif, so B is really bold (the interface font has no bold).
                 (
                     egui::RichText::new("B").font(FontId::new(15.0, FontFamily::Name(editor::SERIF_BOLD.into()))),
@@ -364,9 +364,9 @@ impl App {
                     FormatCmd::Underline,
                     "Underline (Cmd/Ctrl+U)",
                 ),
-            ] {
+            ].into_iter().enumerate() {
                 if ui
-                    .add(egui::Button::new(label).min_size(vec2(30.0, 24.0)))
+                    .add(egui::Button::new(label).min_size(vec2(30.0, 24.0)).selected(state.inline[i]))
                     .on_hover_text(hover)
                     .clicked()
                 {
@@ -374,30 +374,20 @@ impl App {
                 }
             }
             ui.separator();
-            egui::ComboBox::from_id_salt("fmt_heading")
-                .selected_text("Heading")
-                .width(96.0)
+            use crate::format::{ListKind, ParagraphStyle};
+            egui::ComboBox::from_id_salt("fmt_paragraph")
+                .selected_text(state.paragraph.label())
+                .width(112.0)
                 .show_ui(ui, |ui| {
-                    for (label, cmd) in [
-                        ("Heading 1", FormatCmd::Heading(1)),
-                        ("Heading 2", FormatCmd::Heading(2)),
-                        ("Heading 3", FormatCmd::Heading(3)),
+                    for (style, cmd) in [
+                        (ParagraphStyle::Body, FormatCmd::Body),
+                        (ParagraphStyle::Heading(1), FormatCmd::Heading(1)),
+                        (ParagraphStyle::Heading(2), FormatCmd::Heading(2)),
+                        (ParagraphStyle::Heading(3), FormatCmd::Heading(3)),
+                        (ParagraphStyle::List(ListKind::Unordered), FormatCmd::UnorderedList),
+                        (ParagraphStyle::List(ListKind::Ordered), FormatCmd::OrderedList),
                     ] {
-                        if ui.selectable_label(false, label).clicked() {
-                            fmt = Some(cmd);
-                        }
-                    }
-                    pointer_on_menu |= ui.rect_contains_pointer(ui.min_rect());
-                });
-            egui::ComboBox::from_id_salt("fmt_list")
-                .selected_text("List")
-                .width(96.0)
-                .show_ui(ui, |ui| {
-                    for (label, cmd) in [
-                        ("\u{2022}  Bulleted list", FormatCmd::UnorderedList),
-                        ("1.  Numbered list", FormatCmd::OrderedList),
-                    ] {
-                        if ui.selectable_label(false, label).clicked() {
+                        if ui.selectable_label(state.paragraph == style, style.label()).clicked() {
                             fmt = Some(cmd);
                         }
                     }
@@ -471,10 +461,20 @@ impl App {
         let mut pointer_on_formatting = false;
         if writing {
             let text = self.side == Side::Text;
+            let ctx = ui.ctx();
+            let formatting = self.fmt_focus.filter(|id| ctx.memory(|m| m.has_focus(*id))).and_then(|id| {
+                if text {
+                    self.book.find(self.selected?).filter(|n| egui::Id::unique(("body", n.id)) == id)
+                        .map(|n| editor::formatting_state(ctx, id, &n.body))
+                } else {
+                    self.book.world.iter().find(|e| egui::Id::unique(("world-description", e.id)) == id)
+                        .map(|e| editor::formatting_state(ctx, id, &e.description))
+                }
+            }).unwrap_or_default();
             let mut enter_focus = false;
             egui::Panel::top("format_bar").show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let (command, pointer_inside) = Self::format_bar(ui);
+                    let (command, pointer_inside) = Self::format_bar(ui, formatting);
                     fmt = command.or(fmt);
                     pointer_on_formatting = pointer_inside;
                     if text {
@@ -601,12 +601,12 @@ mod tests {
         state.store(&ctx, editor);
         ctx.memory_mut(|m| m.request_focus(editor));
 
-        let list = location(frame(&mut app, vec![], None), "List");
+        let list = location(frame(&mut app, vec![], None), "Body");
         let _ = click(&mut app, list, true);
         assert!(ctx.memory(|m| m.has_focus(editor)));
         let _ = click(&mut app, list, false);
         assert!(ctx.memory(|m| m.has_focus(editor)));
-        let bullet = location(frame(&mut app, vec![], None), "•  Bulleted list");
+        let bullet = location(frame(&mut app, vec![], None), "Bulleted list");
         let _ = click(&mut app, bullet, true);
         assert!(ctx.memory(|m| m.has_focus(editor)));
         let _ = click(&mut app, bullet, false);

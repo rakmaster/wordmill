@@ -215,6 +215,11 @@ fn list_marker(line: &str) -> Option<(ListKind, usize)> {
     }
 }
 
+pub fn paragraph_prefix_len(line: &str) -> usize {
+    let heading = heading_level(line);
+    if heading > 0 { usize::from(heading) + 1 } else { list_marker(line).map_or(0, |(_, len)| len) }
+}
+
 /// A line that marks a scene break: a lone `#`, or `***` / `* * *` as many
 /// writers type it. The Format tab and exports draw it in the Book style.
 pub fn is_scene_break(line: &str) -> bool {
@@ -313,7 +318,7 @@ impl InlineStyle {
         }
     }
 
-    fn active(self, style: Style) -> bool {
+    pub fn active(self, style: Style) -> bool {
         match self {
             Self::Bold => style.bold,
             Self::Italic => style.italic,
@@ -326,6 +331,40 @@ impl InlineStyle {
             Self::Bold => style.bold = on,
             Self::Italic => style.italic = on,
             Self::Underline => style.underline = on,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParagraphStyle {
+    #[default]
+    Body,
+    Heading(u8),
+    List(ListKind),
+    Mixed,
+}
+
+impl ParagraphStyle {
+    pub fn of(line: &str) -> Self {
+        let heading = heading_level(line);
+        if heading > 0 {
+            Self::Heading(heading)
+        } else if let Some((kind, _)) = list_marker(line) {
+            Self::List(kind)
+        } else {
+            Self::Body
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Heading(1) => "Heading 1",
+            Self::Heading(2) => "Heading 2",
+            Self::Heading(_) => "Heading 3",
+            Self::List(ListKind::Unordered) => "Bulleted list",
+            Self::List(ListKind::Ordered) => "Numbered list",
+            Self::Body => "Body",
+            Self::Mixed => "Mixed",
         }
     }
 }
@@ -347,7 +386,7 @@ pub fn word_at_caret(text: &str, caret: usize) -> Range<usize> {
     if caret < range.start || caret > range.end { caret..caret } else { range }
 }
 
-fn write_inline_transition(out: &mut String, from: Style, to: Style) {
+pub fn write_inline_transition(out: &mut String, from: Style, to: Style) {
     for style in InlineStyle::ALL {
         if style.active(from) != style.active(to) {
             out.push_str(style.marker());
@@ -451,7 +490,7 @@ pub fn toggle_note(text: &mut String, sel: Range<usize>) -> Range<usize> {
 }
 
 /// Byte range of the paragraphs touched by a character selection.
-fn selected_paragraphs(text: &str, selection: &Range<usize>) -> Range<usize> {
+pub fn selected_paragraphs(text: &str, selection: &Range<usize>) -> Range<usize> {
     let first = char_to_byte(text, selection.start);
     let after_last = char_to_byte(text, selection.end);
     let start = text[..first].rfind('\n').map_or(0, |i| i + 1);
@@ -462,6 +501,22 @@ fn selected_paragraphs(text: &str, selection: &Range<usize>) -> Range<usize> {
         text[after_last..].find('\n').map_or(text.len(), |i| after_last + i)
     };
     start..end
+}
+
+/// Remove heading and list prefixes from the selected paragraphs.
+pub fn clear_paragraph_style(text: &mut String, selection: Range<usize>) -> Range<usize> {
+    let bounds = selected_paragraphs(text, &selection);
+    let first = byte_to_char(text, bounds.start);
+    let replacement = text[bounds.clone()].split('\n').map(|line| {
+        let heading = heading_level(line);
+        let prefix = if heading > 0 { usize::from(heading) + 1 } else {
+            list_marker(line).map_or(0, |(_, width)| width)
+        };
+        &line[prefix..]
+    }).collect::<Vec<_>>().join("\n");
+    let end = first + replacement.chars().count();
+    text.replace_range(bounds, &replacement);
+    selection.start.min(end)..end
 }
 
 /// Set the heading level (0 = plain) of every line touched by `sel`; toggles
