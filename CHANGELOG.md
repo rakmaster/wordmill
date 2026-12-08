@@ -12,6 +12,8 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-08
+
 ### Added
 
 - Added smaller macOS downloads for Apple silicon and Intel alongside the universal ZIP.
@@ -449,7 +451,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/rakmaster/wordmill/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/rakmaster/wordmill/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/rakmaster/wordmill/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rakmaster/wordmill/compare/v0.8.0...v0.8.1
