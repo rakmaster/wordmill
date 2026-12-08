@@ -159,4 +159,38 @@ assets/
   fonts/         bundled UI and manuscript fonts
 ```
 
-Files are saved in the app's own text-based book format (`.novel` by convention) via `save`/`load` in `model.rs`.
+### The `.novel` file format
+
+A `.novel` file is a UTF-8 JSON object. Its `roots` array stores the outline in order. Each section has an ID, title, text body, and an optional `children` array. Other top-level fields store book metadata, characters, background entries, formatting, and planning data. References between records use numeric IDs. The `next_id` field tracks the next available ID.
+
+Current saves use `format_version: 15`. Files without the field are treated as version 1. The reader supplies defaults for fields absent in older books and converts legacy matter sections to front or back matter when reading formats before version 11. Books from a newer format open with a warning and require a new filename to save, preserving the original.
+
+Manual save and autosave share the same file writer. It writes to a sibling temporary file before replacing the saved book. The format version changes when new serialized data would be lost by an older Wordmill. See [the changelog](CHANGELOG.md) for the versions that introduced those fields.
+
+| File format | Released tags | Compatibility coverage |
+| --- | --- | --- |
+| 1 | Unversioned legacy files | Defaults to format 1 and loads section text |
+| 2 | 0.2.0 through 0.5.1 | Original 0.2.0 fixture, export checks, and autosave upgrade |
+| 3 | 0.5.2 | Length target |
+| 4 | 0.5.3 | Writing log |
+| 5 | 0.5.4 through 0.5.6 | Target date |
+| 6 | 0.6.1 | Section status |
+| 7 | 0.6.2 through 0.6.3 | Section point of view |
+| 8 | 0.6.4 through 0.6.6 | Section labels |
+| 9 | 0.6.7 | Facts and section appearances |
+| 10 | 0.6.8 | Dismissed checks and legacy matter migration |
+| 11 | 0.6.9 | Explicit front and back matter |
+| 12 | 0.7.1 | Plotlines and section notes |
+| 13 | 0.7.2 | Timeline |
+| 14 | 0.7.3 | Snowflake worksheet |
+| 15 | 0.7.4 through 0.8.2 | Character questionnaires and long-book autosave |
+
+Tag ranges refer to published versions that share the same format. The
+compatibility suite uses representative data for each format.
+
+To exercise both disk round-trips and app autosave with the long-book fixture:
+
+```sh
+python3 scripts/long-book-fixture.py /tmp/jane-eyre.novel
+WORDMILL_LONG_BOOK=/tmp/jane-eyre.novel cargo test --release --locked long_book -- --ignored --nocapture
+```

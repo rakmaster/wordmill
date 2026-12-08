@@ -5,7 +5,7 @@
 
 use crate::{fonts, grammar, model, pages, portrait, spell};
 use eframe::egui;
-use std::{fs, time::Instant};
+use std::{fs, path::Path, time::Instant};
 
 fn measure<T>(label: &str, run: impl FnOnce() -> T) -> T {
     let start = Instant::now();
@@ -19,7 +19,7 @@ fn measure<T>(label: &str, run: impl FnOnce() -> T) -> T {
 fn long_book_baseline() {
     let path = std::env::var_os("WORDMILL_LONG_BOOK").expect("set WORDMILL_LONG_BOOK");
     let (book, newer) = measure("Read and parse", || {
-        model::parse_book(&fs::read_to_string(path).unwrap()).unwrap()
+        model::read_book_file(Path::new(&path)).unwrap()
     });
     assert!(!newer);
     let words = book.total_word_count();
@@ -33,14 +33,33 @@ fn long_book_baseline() {
             assert!(portrait::decode(character.image.as_deref().unwrap()).is_some());
         }
     });
-    let serialized = measure("Serialize for save", || {
-        serde_json::to_string_pretty(&book).unwrap()
+    let save_dir = std::env::temp_dir().join(format!("wordmill-long-book-{}", std::process::id()));
+    fs::create_dir(&save_dir).unwrap();
+    let save_path = save_dir.join("copy.novel");
+    measure("Save copy to disk", || {
+        model::write_book_file(&save_path, &book).unwrap();
     });
-    let (reopened, _) = model::parse_book(&serialized).unwrap();
-    assert_eq!(reopened.total_word_count(), words);
+
+    let mut edited = book.clone();
+    edited
+        .roots
+        .last_mut()
+        .unwrap()
+        .body
+        .push_str("\nA save test.");
+    measure("Replace copy on disk", || {
+        model::write_book_file(&save_path, &edited).unwrap();
+    });
+    let (reopened, newer) = measure("Reopen edited copy", || {
+        model::read_book_file(&save_path).unwrap()
+    });
+    fs::remove_file(save_path).unwrap();
+    fs::remove_dir(save_dir).unwrap();
+    assert!(!newer);
+    assert_eq!(reopened.total_word_count(), words + 3);
     assert_eq!(
         serde_json::to_value(reopened).unwrap(),
-        serde_json::to_value(&book).unwrap()
+        serde_json::to_value(edited).unwrap()
     );
 
     let mut speller = measure("Load dictionary", || {

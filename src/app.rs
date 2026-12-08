@@ -858,10 +858,7 @@ impl App {
         };
         self.update_log();
         self.book.format_version = crate::model::FORMAT_VERSION;
-        match serde_json::to_string_pretty(&self.book)
-            .map_err(|e| e.to_string())
-            .and_then(|s| autosave::write_atomically(&path, &s).map_err(|e| e.to_string()))
-        {
+        match crate::model::write_book_file(&path, &self.book) {
             Ok(()) => {
                 self.path = Some(path);
                 self.dirty = false;
@@ -886,8 +883,7 @@ impl App {
     /// so saving asks for a new file instead of overwriting it and dropping
     /// whatever this version doesn't understand.
     fn read_book(&mut self, path: &std::path::Path) -> Result<(), String> {
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let (book, newer) = crate::model::parse_book(&text)?;
+        let (book, newer) = crate::model::read_book_file(path)?;
         self.load_book(book, Some(path.to_path_buf()));
         if newer {
             self.path = None;
@@ -5842,6 +5838,90 @@ impl eframe::App for App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check_book_autosave(label: &str, original: &str, expected_version: u32) {
+        let dir = std::env::temp_dir().join(format!("wordmill-{label}-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("book.novel");
+        std::fs::write(&path, original).unwrap();
+        let context = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = App::new(&context, None);
+        app.read_book(&path).unwrap();
+        assert_eq!(app.book.format_version, expected_version);
+        let chapter = app.book.roots[0].id;
+        app.apply(OutlineAction::Rename(chapter, "Autosaved section".into()));
+        assert!(app.dirty);
+
+        let frame = |app: &mut App, time| {
+            let input = egui::RawInput { time: Some(time), ..Default::default() };
+            let _ = context.egui_ctx.run_ui(input, |ui| app.autosave(ui.ctx()));
+        };
+        frame(&mut app, 0.0);
+        frame(&mut app, autosave::DELAY_SECS - 1.0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        frame(&mut app, autosave::DELAY_SECS);
+        assert!(!app.dirty);
+        assert_eq!(app.message, "Saved automatically · the earlier book is kept in History");
+        let expected = serde_json::to_value(&app.book).unwrap();
+
+        app.read_book(&path).unwrap();
+        assert_eq!(app.book.format_version, crate::model::FORMAT_VERSION);
+        assert_eq!(app.book.roots[0].title, "Autosaved section");
+        assert_eq!(serde_json::to_value(&app.book).unwrap(), expected);
+
+        app.apply(OutlineAction::Rename(chapter, "Manually saved section".into()));
+        assert!(app.write_book(path.clone(), false));
+        assert!(!app.dirty);
+        let expected = serde_json::to_value(&app.book).unwrap();
+        app.read_book(&path).unwrap();
+        assert_eq!(app.book.roots[0].title, "Manually saved section");
+        assert_eq!(serde_json::to_value(&app.book).unwrap(), expected);
+
+        let history_dir = versions::dir_for(&path).unwrap();
+        let history = versions::list(&history_dir);
+        assert_eq!(history.len(), 1);
+        let before_edit = versions::load(&history_dir, &history[0]).unwrap();
+        let (original_book, _) = crate::model::parse_book(original).unwrap();
+        assert_eq!(serde_json::to_value(before_edit).unwrap(), serde_json::to_value(original_book).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn autosave_upgrades_an_older_book_and_keeps_its_history() {
+        check_book_autosave("legacy-book", include_str!("../tests/fixtures/book-0.2.0.novel"), 2);
+    }
+
+    #[test]
+    #[ignore = "requires WORDMILL_LONG_BOOK pointing to the generated Jane Eyre fixture"]
+    fn long_book_app_autosave() {
+        let path = std::env::var_os("WORDMILL_LONG_BOOK").expect("set WORDMILL_LONG_BOOK");
+        let original = std::fs::read_to_string(path).unwrap();
+        check_book_autosave("long-book-autosave", &original, 15);
+    }
+
+    #[test]
+    fn autosave_protects_a_book_from_a_newer_format() {
+        let dir = std::env::temp_dir().join(format!("wordmill-newer-book-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("future.novel");
+        let mut future = Book::default();
+        future.format_version += 1;
+        let mut original = serde_json::to_value(future).unwrap();
+        original["future_field"] = serde_json::json!({"preserve": true});
+        let bytes = serde_json::to_string(&original).unwrap();
+        std::fs::write(&path, &bytes).unwrap();
+        let context = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = App::new(&context, None);
+        app.read_book(&path).unwrap();
+        assert!(app.path.is_none());
+        assert!(app.message.contains("newer version"));
+        let chapter = app.book.roots[0].id;
+        app.apply(OutlineAction::Rename(chapter, "Edited".into()));
+        assert!(app.dirty);
+        assert!(!app.save_automatically());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_no_op_preserves_a_full_undo_history() {
