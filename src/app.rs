@@ -276,6 +276,7 @@ mod bible;
 mod checks;
 mod header;
 mod plot;
+mod questionnaire;
 mod snowflake;
 mod timeline;
 use outline_filter::Filter;
@@ -1598,13 +1599,14 @@ impl App {
             ui.push_id(id, |ui| {
                 ui.set_max_width(ui.available_width().min(780.0));
                 let mut changed = false;
-                ui.horizontal(|ui| {
+                let portrait = |ui: &mut egui::Ui| {
+                    let size = vec2(128.0, 128.0);
                     match &tex {
                         Some(t) => {
-                            ui.add(egui::Image::new(t).max_size(vec2(220.0, 260.0)).corner_radius(6.0));
+                            ui.add(egui::Image::new(t).max_size(size).corner_radius(6.0));
                         }
                         None => {
-                            let (rect, _) = ui.allocate_exact_size(vec2(160.0, 200.0), Sense::hover());
+                            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                             let color = if hovering_file {
                                 ui.visuals().selection.stroke.color
                             } else {
@@ -1614,35 +1616,46 @@ impl App {
                             ui.painter().text(
                                 rect.center(),
                                 Align2::CENTER_CENTER,
-                                "Drop a .jpg or .png\nportrait here",
-                                FontId::proportional(14.0),
+                                "Drop a JPG or PNG\nportrait here",
+                                FontId::proportional(13.0),
                                 color,
                             );
                         }
                     }
-                    ui.vertical(|ui| {
-                        if ui.button("Choose image\u{2026}").clicked() {
-                            choose_image = true;
+                    choose_image = ui.button("Choose image\u{2026}").clicked();
+                    if tex.is_some() {
+                        remove_image = ui.button("Remove image").clicked();
+                    }
+                };
+                let identity = |ui: &mut egui::Ui| {
+                    for (label, text) in [
+                        ("Name", &mut c.name),
+                        ("Aliases / nicknames", &mut c.aliases),
+                        ("Role", &mut c.role),
+                    ] {
+                        let caption = ui.label(egui::RichText::new(label).weak().small());
+                        let mut field = egui::TextEdit::singleline(text).desired_width(f32::INFINITY);
+                        if label == "Aliases / nicknames" {
+                            field = field.hint_text("Comma-separated");
                         }
-                        if tex.is_some() && ui.button("Remove image").clicked() {
-                            remove_image = true;
+                        let response = ui.add(field).labelled_by(caption.id);
+                        changed |= response.changed();
+                        if label == "Aliases / nicknames" {
+                            response.on_hover_text("Aliases also count as mentions.");
                         }
-                        ui.weak("Or drag an image file onto this window.");
+                    }
+                };
+                if ui.available_width() >= 350.0 {
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(portrait);
+                        ui.add_space(12.0);
+                        ui.vertical(identity);
                     });
-                });
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new("Name").weak().small());
-                changed |= ui
-                    .add(egui::TextEdit::singleline(&mut c.name).desired_width(f32::INFINITY))
-                    .changed();
-                ui.label(egui::RichText::new("Aliases / nicknames (comma-separated; also counted as mentions)").weak().small());
-                changed |= ui
-                    .add(egui::TextEdit::singleline(&mut c.aliases).desired_width(f32::INFINITY))
-                    .changed();
-                ui.label(egui::RichText::new("Role").weak().small());
-                changed |= ui
-                    .add(egui::TextEdit::singleline(&mut c.role).desired_width(f32::INFINITY))
-                    .changed();
+                } else {
+                    ui.vertical(portrait);
+                    ui.add_space(6.0);
+                    ui.vertical(identity);
+                }
                 ui.add_space(4.0);
                 changed |= bible::facts_ui(ui, &mut c.facts);
                 ui.add_space(4.0);
@@ -1670,6 +1683,7 @@ impl App {
                         )
                         .changed();
                 }
+                changed |= questionnaire::show(ui, &mut c.questionnaire);
                 *dirty |= changed;
 
                 ui.add_space(8.0);

@@ -33,7 +33,7 @@ Grouped by where they live in the app. Each release's details are in [CHANGELOG.
 
 ### Story notes
 
-- **Characters** — sheets with portraits, other names, role, facts, description, synopsis and notes. Search the manuscript for every mention.
+- **Characters** — sheets with portraits, other names, role, facts, description, synopsis and notes. Open **Questionnaire** on any sheet for optional prompts about backstory, wants, fears and dialogue voice. Search the manuscript for every mention.
 - **Background** — world entries (places, timeline, research…) by category, with other names and facts, searchable the same way.
 
 ### Formatting
