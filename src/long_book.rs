@@ -1,0 +1,94 @@
+//! On-demand headless baseline.
+//!
+//! `python3 scripts/long-book-fixture.py /tmp/jane-eyre.novel`
+//! `WORDMILL_LONG_BOOK=/tmp/jane-eyre.novel cargo test --release --locked long_book_baseline -- --ignored --nocapture`
+
+use crate::{fonts, grammar, model, pages, portrait, spell};
+use eframe::egui;
+use std::{fs, time::Instant};
+
+fn measure<T>(label: &str, run: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let value = run();
+    println!("{label}: {:.2?}", start.elapsed());
+    value
+}
+
+#[test]
+#[ignore = "requires WORDMILL_LONG_BOOK pointing to the generated Jane Eyre fixture"]
+fn long_book_baseline() {
+    let path = std::env::var_os("WORDMILL_LONG_BOOK").expect("set WORDMILL_LONG_BOOK");
+    let (book, newer) = measure("Read and parse", || {
+        model::parse_book(&fs::read_to_string(path).unwrap()).unwrap()
+    });
+    assert!(!newer);
+    let words = book.total_word_count();
+    assert!(words >= 150_000);
+    assert_eq!(book.roots.len(), 40);
+    assert_eq!(book.characters.len(), 4);
+    println!("{words} words, {} sections", book.roots.len());
+
+    measure("Decode portraits", || {
+        for character in &book.characters {
+            assert!(portrait::decode(character.image.as_deref().unwrap()).is_some());
+        }
+    });
+    let serialized = measure("Serialize for save", || {
+        serde_json::to_string_pretty(&book).unwrap()
+    });
+    let (reopened, _) = model::parse_book(&serialized).unwrap();
+    assert_eq!(reopened.total_word_count(), words);
+    assert_eq!(
+        serde_json::to_value(reopened).unwrap(),
+        serde_json::to_value(&book).unwrap()
+    );
+
+    let mut speller = measure("Load dictionary", || {
+        spell::SpellChecker::new(&book.custom_words)
+    });
+    let names: Vec<_> = book
+        .characters
+        .iter()
+        .flat_map(model::Character::terms)
+        .flat_map(|term| {
+            spell::words(&term)
+                .into_iter()
+                .map(move |range| term[range].to_owned())
+        })
+        .collect();
+    speller.set_extra(names.iter().cloned());
+    let spelling = measure("Spellcheck all sections", || {
+        book.roots
+            .iter()
+            .map(|section| speller.misspellings(&section.body).len())
+            .sum::<usize>()
+    });
+    let mut harper = grammar::GrammarChecker::new(None);
+    harper.set_names(names);
+    let grammar = measure("Harper all sections", || {
+        book.roots
+            .iter()
+            .map(|section| harper.issues_blocking(&section.body).len())
+            .sum::<usize>()
+    });
+
+    let ctx = egui::Context::default();
+    let mut definitions = egui::FontDefinitions::default();
+    fonts::install(&mut definitions);
+    ctx.set_fonts(definitions);
+    let mut page_count = 0;
+    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        page_count = measure("E-reader pagination", || {
+            pages::paginate(
+                ui.ctx(),
+                &book,
+                pages::Device::Ereader,
+                pages::TextSize::Medium,
+            )
+            .pages
+            .len()
+        });
+    });
+    assert!(page_count > 0);
+    println!("{spelling} spelling flags, {grammar} grammar flags, {page_count} pages");
+}
