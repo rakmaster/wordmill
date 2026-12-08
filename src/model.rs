@@ -1160,11 +1160,10 @@ impl Book {
     /// Move a plotline one place left (`-1`) or right (`1`) in the list.
     pub fn move_plotline(&mut self, id: NodeId, by: isize) -> bool {
         let Some(i) = self.plotlines.iter().position(|p| p.id == id) else { return false };
-        let j = i as isize + by;
-        if j < 0 || j as usize >= self.plotlines.len() {
+        let Some(j) = i.checked_add_signed(by).filter(|j| *j < self.plotlines.len() && *j != i) else {
             return false;
-        }
-        self.plotlines.swap(i, j as usize);
+        };
+        self.plotlines.swap(i, j);
         true
     }
 
@@ -1982,6 +1981,8 @@ mod tests {
         // Reordering moves the column; it can't go past either end.
         assert!(b.move_plotline(island, -1));
         assert!(!b.move_plotline(island, -1));
+        assert!(!b.move_plotline(island, 0));
+        assert!(!b.move_plotline(quest, isize::MAX));
         assert_eq!(b.plotlines[0].id, island);
         // Taking a section out drops its note; deleting a plotline clears it everywhere.
         assert!(b.set_in_plotline(two, island, false));
@@ -2260,6 +2261,17 @@ mod tests {
 
     /// A book saved by Wordmill 0.2.0 (the sample book, without its images)
     /// opens with everything in place, and every export can handle it.
+    #[test]
+    fn malformed_books_are_rejected_without_a_partial_load() {
+        for json in [
+            r#"{"title":"Truncated","roots":["#,
+            r#"{"title":"Broken","next_id":3,"roots":[{"id":1,"title":"Valid"},{"id":"bad","title":"Broken"}]}"#,
+            r#"{"title":"Broken","next_id":3,"roots":[],"timeline":[{"id":2,"type":"section"}]}"#,
+        ] {
+            assert!(parse_book(json).is_err(), "accepted {json}");
+        }
+    }
+
     #[test]
     fn opens_a_book_saved_by_0_2_0() {
         let json = include_str!("../tests/fixtures/book-0.2.0.novel");

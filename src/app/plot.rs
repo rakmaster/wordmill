@@ -171,7 +171,7 @@ impl App {
         }
         egui::CentralPanel::default().show(ui, |ui| {
             if choices.is_empty() {
-                self.plot_empty(ui, &mut acts);
+                Self::plot_empty(ui, &mut acts);
                 return;
             }
             let rows = grid_rows(&self.book, &self.outline_filter);
@@ -204,7 +204,7 @@ impl App {
         }
     }
 
-    fn plot_empty(&self, ui: &mut egui::Ui, acts: &mut Vec<PlotAct>) {
+    fn plot_empty(ui: &mut egui::Ui, acts: &mut Vec<PlotAct>) {
         ui.add_space(60.0);
         ui.vertical_centered(|ui| {
             ui.set_max_width(460.0);

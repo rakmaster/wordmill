@@ -950,7 +950,11 @@ impl App {
     // ---------- outline operations ----------
 
     fn snapshot(&mut self) {
-        self.undo.push(self.book.clone());
+        self.record_undo(self.book.clone());
+    }
+
+    fn record_undo(&mut self, before: Book) {
+        self.undo.push(before);
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
@@ -1048,12 +1052,11 @@ impl App {
     }
 
     fn structural(&mut self, f: impl FnOnce(&mut Book) -> bool) {
-        self.snapshot();
+        let before = self.book.clone();
         if f(&mut self.book) {
+            self.record_undo(before);
             self.dirty = true;
             self.scroll_request = self.selected;
-        } else {
-            self.undo.pop();
         }
     }
 
@@ -1231,7 +1234,7 @@ impl App {
     }
 
     fn clean_manuscript_spacing(&mut self) {
-        self.snapshot();
+        let before = self.book.clone();
         let mut changed = 0;
         for (id, _, _) in self.book.flatten() {
             if let Some(n) = self.book.find_mut(id) {
@@ -1243,10 +1246,10 @@ impl App {
             }
         }
         if changed > 0 {
+            self.record_undo(before);
             self.dirty = true;
             self.message = format!("Cleaned spacing in {changed} sections");
         } else {
-            self.undo.pop();
             self.message = "Spacing already clean".into();
         }
     }
@@ -3113,13 +3116,12 @@ impl App {
                 );
             }
             Some(Act::RestoreSection(id, title)) => {
-                self.snapshot();
+                let before = self.book.clone();
                 if versions::restore_section(&mut self.book, &old, id) {
+                    self.record_undo(before);
                     self.dirty = true;
                     self.format_cache = None;
                     self.message = format!("Restored \u{201C}{title}\u{201D} from \u{201C}{}\u{201D}. Undo puts it back.", v.label());
-                } else {
-                    self.undo.pop();
                 }
             }
             Some(Act::OpenCopy) => {
@@ -5835,4 +5837,26 @@ impl eframe::App for App {
         self.windows(&ctx);
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_no_op_preserves_a_full_undo_history() {
+        let context = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = App::new(&context, None);
+        for i in 0..MAX_UNDO {
+            app.book.title = format!("Draft {i}");
+            app.snapshot();
+        }
+
+        let section = app.book.roots[0].id;
+        app.apply(OutlineAction::Up(section));
+
+        assert_eq!(app.undo.len(), MAX_UNDO);
+        assert_eq!(app.undo[0].title, "Draft 0");
+        assert!(!app.dirty);
+    }
 }

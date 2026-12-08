@@ -12,6 +12,16 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-07
+
+### Fixed
+
+- Commands that leave the book unchanged no longer discard an undo step when the undo history is full.
+
+### Changed
+
+- Removed redundant application code, consolidated the directory lookup dependency, and added tests for malformed book files.
+
 ## [0.7.5] - 2026-12-07
 
 ### Fixed
@@ -415,7 +425,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.7.5...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/rakmaster/wordmill/compare/v0.7.5...v0.8.0
 [0.7.5]: https://github.com/rakmaster/wordmill/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/rakmaster/wordmill/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/rakmaster/wordmill/compare/v0.7.2...v0.7.3
