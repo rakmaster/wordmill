@@ -1,4 +1,6 @@
-use crate::format::{self, InlineStyle, ListKind, Style};
+mod projection;
+
+use crate::format::{self, InlineStyle, ListKind, ParagraphStyle, Style};
 use crate::grammar::{self, Found, GrammarChecker};
 use crate::model::{Node, NodeId};
 use crate::search::{self, Query};
@@ -6,7 +8,8 @@ use crate::spell::SpellChecker;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{self, Align, Color32, FontFamily, FontId, Id, Key, Modifiers, Stroke, TextBuffer};
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range};
+use projection::{Buffer, Projection};
 
 /// Word's "double" line spacing is about 2 x 1.15 of the font size.
 const DOUBLE_SPACING: f32 = 2.3;
@@ -24,6 +27,7 @@ pub enum FormatCmd {
     Italic,
     Underline,
     Heading(u8),
+    Body,
     UnorderedList,
     OrderedList,
     Note,
@@ -106,9 +110,10 @@ fn build_job(
 ) -> LayoutJob {
     let Look { size, color, weak, manuscript, note } = look;
     let spans = format::spans(text);
+    let hidden = projection::hidden_markers(text, &spans);
     let span_ranges: Vec<Range<usize>> = spans.iter().map(|s| s.0.clone()).collect();
     let mut points = vec![0, text.len()];
-    for r in span_ranges.iter().chain(highlights) {
+    for r in span_ranges.iter().chain(highlights).chain(&hidden) {
         points.push(r.start);
         points.push(r.end);
     }
@@ -121,6 +126,10 @@ fn build_job(
     job.wrap.max_width = wrap;
     for w in points.windows(2) {
         let (a, b) = (w[0], w[1]);
+        let marker = hidden.partition_point(|r| r.end <= a);
+        if hidden.get(marker).is_some_and(|r| r.contains(&a)) {
+            continue;
+        }
         let si = span_ranges.partition_point(|r| r.end <= a);
         let style: Style = spans.get(si).map(|s| s.1).unwrap_or_default();
         let scale = match style.heading {
@@ -244,19 +253,92 @@ fn char_to_byte(s: &str, c: usize) -> usize {
     s.char_indices().nth(c).map_or(s.len(), |(b, _)| b)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FormattingState {
+    pub inline: [bool; 3],
+    pub paragraph: ParagraphStyle,
+}
+
+pub fn formatting_state(ctx: &egui::Context, id: Id, text: &str) -> FormattingState {
+    let Some(selection) = TextEditState::load(ctx, id).and_then(|state| state.cursor.char_range()) else {
+        return FormattingState::default();
+    };
+    let projection = Projection::new(text);
+    let [a, b] = selection.sorted_cursors();
+    let pending = ctx.data(|d| d.get_temp::<PendingInline>(id.with("pending_inline")))
+        .filter(|p| selection.is_empty() && a.index.0 == p.position);
+    let range = source_selection(text, &projection, a.index.0..b.index.0);
+    selection_formatting(text, range, pending.map(|p| p.styles))
+}
+
+fn source_selection(text: &str, projection: &Projection, range: Range<usize>) -> Range<usize> {
+    let left = projection.source_end(range.start);
+    let right = projection.source_start(range.start, text.len());
+    if range.is_empty() {
+        // At formatting edges, prefer the side of the marker that shares the
+        // neighboring word, so the caret can still format that word.
+        let at = if left < right && range.start > 0
+            && text[..left].chars().next_back().is_some_and(char::is_alphanumeric)
+        {
+            left
+        } else {
+            right
+        };
+        let at = byte_to_char(text, at);
+        return at..at;
+    }
+    byte_to_char(text, right)..byte_to_char(text, projection.source_end(range.end).max(right))
+}
+
+fn selection_formatting(text: &str, range: Range<usize>, pending: Option<[bool; 3]>) -> FormattingState {
+    let start = char_to_byte(text, range.start);
+    let end = char_to_byte(text, range.end);
+    let bounds = format::selected_paragraphs(text, &range);
+    let selected = &text[bounds.clone()];
+    let mut paragraphs = selected.split('\n').map(ParagraphStyle::of);
+    let paragraph = paragraphs.next().unwrap_or_default();
+    let paragraph = if paragraphs.any(|p| p != paragraph) { ParagraphStyle::Mixed } else { paragraph };
+    let mut active = [false; 3];
+    let spans = format::spans(selected);
+    let start = start - bounds.start;
+    let end = end - bounds.start;
+    let mut record = |style: Style| {
+        for (i, kind) in InlineStyle::ALL.into_iter().enumerate() {
+            active[i] |= kind.active(style);
+        }
+    };
+    if range.is_empty() {
+        // Marker runs remember the style before the toggle, so each side of a marker
+        // reports the same style as typing on that side.
+        if let Some((_, style)) = spans.iter().find(|(r, _)| r.contains(&start)) {
+            record(*style);
+        } else if let Some((_, style)) = spans.last().filter(|(_, style)| !style.marker) {
+            record(*style);
+        }
+    } else {
+        for (r, style) in spans {
+            if !style.marker && r.start < end && r.end > start
+                && selected[r.start.max(start)..r.end.min(end)].chars().any(|c| !matches!(c, '\r' | '\n'))
+            {
+                record(style);
+            }
+        }
+    }
+    let inline = std::array::from_fn(|i| active[i] || pending.is_some_and(|p| p[i]));
+    FormattingState { inline, paragraph }
+}
+
 /// Apply a formatting command to the selection stored for text edit `id`.
 /// Restores the resulting selection and gives focus back to the edit.
 /// Returns whether the command changed the stored text.
 pub fn apply_format(ui: &egui::Ui, id: Id, text: &mut String, cmd: FormatCmd) -> bool {
     let state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
-    let sel = state
-        .cursor
-        .char_range()
-        .map(|r| {
-            let [a, b] = r.sorted_cursors();
-            a.index.0..b.index.0
-        })
-        .unwrap_or(0..0);
+    let visible = state.cursor.char_range().map_or(0..0, |range| {
+        let [a, b] = range.sorted_cursors();
+        a.index.0..b.index.0
+    });
+    let projection = Projection::new(text);
+    let sel = source_selection(text, &projection, visible.clone());
     let inline = match cmd {
         FormatCmd::Bold => Some(InlineStyle::Bold),
         FormatCmd::Italic => Some(InlineStyle::Italic),
@@ -268,7 +350,7 @@ pub fn apply_format(ui: &egui::Ui, id: Id, text: &mut String, cmd: FormatCmd) ->
         let caret = sel.is_empty().then_some(sel.start);
         let range = caret.map_or(sel, |at| format::word_at_caret(text, at));
         if range.is_empty() {
-            let position = range.start;
+            let position = visible.start;
             let mut pending = ui.data(|d| d.get_temp::<PendingInline>(pending_id))
                 .filter(|pending| pending.position == position)
                 .unwrap_or(PendingInline { position, styles: [false; 3] });
@@ -285,23 +367,34 @@ pub fn apply_format(ui: &egui::Ui, id: Id, text: &mut String, cmd: FormatCmd) ->
             let at = (new.start + offset).min(new.end);
             at..at
         });
-        store_format_cursor(ui, id, state, new);
+        store_format_cursor(ui, id, state, text, new);
         return *text != before;
     }
     ui.data_mut(|d| d.remove::<PendingInline>(pending_id));
+    let old_len = text.len();
     let new = match cmd {
         FormatCmd::Bold | FormatCmd::Italic | FormatCmd::Underline => unreachable!(),
         FormatCmd::Heading(l) => format::toggle_heading(text, sel, l),
+        FormatCmd::Body => {
+            let selection = format::clear_paragraph_style(text, sel);
+            if text.len() == old_len {
+                return false;
+            }
+            selection
+        }
         FormatCmd::UnorderedList => format::toggle_list(text, sel, ListKind::Unordered),
         FormatCmd::OrderedList => format::toggle_list(text, sel, ListKind::Ordered),
         FormatCmd::Note => format::toggle_note(text, sel),
     };
-    store_format_cursor(ui, id, state, new);
+    store_format_cursor(ui, id, state, text, new);
     true
 }
 
-fn store_format_cursor(ui: &egui::Ui, id: Id, mut state: TextEditState, range: Range<usize>) {
-    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end))));
+fn store_format_cursor(ui: &egui::Ui, id: Id, mut state: TextEditState, text: &str, range: Range<usize>) {
+    let projection = Projection::new(text);
+    let start = projection.visible_index(char_to_byte(text, range.start));
+    let end = projection.visible_index(char_to_byte(text, range.end));
+    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(start), CCursor::new(end))));
     state.store(ui.ctx(), id);
     ui.memory_mut(|m| m.request_focus(id));
 }
@@ -313,20 +406,20 @@ struct PendingInline {
 }
 
 /// Add markers to the next insertion event so TextEdit records it in its own undo history.
-fn format_next_input(ui: &egui::Ui, id: Id) -> Option<(usize, usize)> {
+fn format_next_input(ui: &egui::Ui, id: Id) {
     let pending_id = id.with("pending_inline");
-    let pending = ui.data(|d| d.get_temp::<PendingInline>(pending_id))?;
+    let Some(pending) = ui.data(|d| d.get_temp::<PendingInline>(pending_id)) else { return };
     let cursor = TextEditState::load(ui.ctx(), id).and_then(|state| state.cursor.char_range());
     if !ui.memory(|m| m.has_focus(id))
         || !cursor.is_some_and(|c| c.is_empty() && c.primary.index.0 == pending.position)
         || !pending.styles.contains(&true)
     {
         ui.data_mut(|d| d.remove::<PendingInline>(pending_id));
-        return None;
+        return;
     }
     let markers: String = InlineStyle::ALL.into_iter().zip(pending.styles)
         .filter_map(|(style, on)| on.then_some(style.marker())).collect();
-    let (cancel, cursor_move) = ui.input_mut(|input| {
+    let cancel = ui.input_mut(|input| {
         for event in &mut input.events {
             match event {
                 egui::Event::PointerButton { pressed: true, .. }
@@ -334,51 +427,32 @@ fn format_next_input(ui: &egui::Ui, id: Id) -> Option<(usize, usize)> {
                     key: Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
                         | Key::Home | Key::End | Key::Escape | Key::Enter | Key::Backspace | Key::Delete,
                     pressed: true, ..
-                } => return (true, None),
+                } => return true,
                 egui::Event::Text(text) | egui::Event::Paste(text)
                 | egui::Event::Ime(egui::ImeEvent::Commit(text))
                     if !text.is_empty() =>
                 {
                     let mut formatted = String::new();
-                    let mut close = 0;
                     for line in text.split_inclusive('\n') {
                         let body = line.strip_suffix('\n').unwrap_or(line);
                         let body = body.strip_suffix('\r').unwrap_or(body);
-                        close = 0;
                         if !body.is_empty() {
                             formatted.push_str(&markers);
                             formatted.push_str(body);
                             formatted.push_str(&markers);
-                            close = markers.len();
                         }
                         formatted.push_str(&line[body.len()..]);
-                        if line.ends_with('\n') {
-                            close = 0;
-                        }
                     }
-                    let end = pending.position + formatted.chars().count();
                     *text = formatted;
-                    return (true, Some((end, end - close)));
+                    return true;
                 }
                 _ => {}
             }
         }
-        (false, None)
+        false
     });
     if cancel {
         ui.data_mut(|d| d.remove::<PendingInline>(pending_id));
-    }
-    cursor_move
-}
-
-fn place_inside_markers(ui: &egui::Ui, output: &mut egui::text_edit::TextEditOutput, adjustment: Option<(usize, usize)>) {
-    if let Some((end, inside)) = adjustment
-        && output.response.changed()
-        && output.cursor_range.is_some_and(|cursor| cursor.is_empty() && cursor.primary.index.0 == end)
-    {
-        let cursor = CCursorRange::one(CCursor::new(inside));
-        output.state.cursor.set_char_range(Some(cursor));
-        std::mem::take(&mut output.state).store(ui.ctx(), output.response.id);
     }
 }
 
@@ -388,15 +462,12 @@ fn list_tab(ui: &egui::Ui, id: Id, text: &mut String) -> bool {
     if !ui.memory(|m| m.has_focus(id)) || !ui.input(|i| i.key_pressed(Key::Tab)) {
         return false;
     }
-    let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
-    let sel = state
-        .cursor
-        .char_range()
-        .map(|r| {
-            let [a, b] = r.sorted_cursors();
-            a.index.0..b.index.0
-        })
-        .unwrap_or(0..0);
+    let state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+    let visible = state.cursor.char_range().map_or(0..0, |range| {
+        let [a, b] = range.sorted_cursors();
+        a.index.0..b.index.0
+    });
+    let sel = source_selection(text, &Projection::new(text), visible);
     if !format::is_list_line(text, sel.start) {
         return false;
     }
@@ -406,10 +477,7 @@ fn list_tab(ui: &egui::Ui, id: Id, text: &mut String) -> bool {
         i.consume_key(Modifiers::SHIFT, Key::Tab);
     });
     let new = format::shift_list_indent(text, sel, outdent);
-    state
-        .cursor
-        .set_char_range(Some(CCursorRange::two(CCursor::new(new.start), CCursor::new(new.end))));
-    state.store(ui.ctx(), id);
+    store_format_cursor(ui, id, state, text, new);
     true
 }
 
@@ -518,12 +586,14 @@ pub fn styled_multiline(
             manuscript: false,
             note: note_fill(ui.visuals()),
         };
-    let mut layouter = |ui: &egui::Ui, text: &dyn TextBuffer, wrap: f32| {
-        let job = build_job(text.as_str(), wrap, look, &[], None);
+    let source = RefCell::new(std::mem::take(text));
+    let mut buffer = Buffer::new(&source, projection::load_history(ui.ctx(), id));
+    let mut layouter = |ui: &egui::Ui, _: &dyn TextBuffer, wrap: f32| {
+        let job = build_job(&source.borrow(), wrap, look, &[], None);
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    let adjustment = format_next_input(ui, id);
-    let mut output = egui::TextEdit::multiline(text)
+    format_next_input(ui, id);
+    let output = egui::TextEdit::multiline(&mut buffer)
         .id(id)
         .font(serif(false, size))
         .hint_text(hint)
@@ -532,7 +602,8 @@ pub fn styled_multiline(
         .lock_focus(true)
         .layouter(&mut layouter)
         .show(ui);
-    place_inside_markers(ui, &mut output, adjustment);
+    projection::store_history(ui.ctx(), id, buffer.undo);
+    *text = source.into_inner();
     let mut out = output.response;
     if tabbed {
         out.mark_changed();
@@ -568,10 +639,13 @@ pub fn body_editor(
         note: note_fill(ui.visuals()),
     };
 
-    let mut layouter = |ui: &egui::Ui, text: &dyn TextBuffer, wrap: f32| {
-        let t = text.as_str();
-        let hl = query.map(|q| search::find_in_text(t, q)).unwrap_or_default();
-        let job = build_job(t, wrap, look, &hl, current.as_ref());
+    let source = RefCell::new(std::mem::take(&mut node.body));
+    let mut buffer = Buffer::new(&source, projection::load_history(ui.ctx(), id));
+    let mut layouter = |ui: &egui::Ui, _: &dyn TextBuffer, wrap: f32| {
+        let t = source.borrow();
+        let hl = query.map(|q| search::find_in_text(&t, q)).unwrap_or_default();
+        let current = current.as_ref().filter(|r| r.end <= t.len() && t.is_char_boundary(r.start) && t.is_char_boundary(r.end));
+        let job = build_job(&t, wrap, look, &hl, current);
         ui.fonts_mut(|f| f.layout_job(job))
     };
 
@@ -584,8 +658,8 @@ pub fn body_editor(
     }
 
     let width = if look.manuscript { (look.size * COLUMN_EM).min(ui.available_width()) } else { f32::INFINITY };
-    let adjustment = format_next_input(ui, id);
-    let mut out = egui::TextEdit::multiline(&mut node.body)
+    format_next_input(ui, id);
+    let out = egui::TextEdit::multiline(&mut buffer)
         .id(id)
         .font(serif(false, look.size))
         .desired_width(width)
@@ -594,15 +668,21 @@ pub fn body_editor(
         .layouter(&mut layouter)
         .show(ui);
 
-    place_inside_markers(ui, &mut out, adjustment);
-    paint_marks(ui, &out.galley, out.galley_pos, &marks(&node.body, checks), look.size);
+    let Buffer { projection, undo, .. } = buffer;
+    projection::store_history(ui.ctx(), id, undo);
+    node.body = source.into_inner();
+    let display_index = |byte| projection.visible_index(byte);
+    let marks = marks(&node.body, checks).into_iter().map(|(range, color)| {
+        (display_index(char_to_byte(&node.body, range.start))..display_index(char_to_byte(&node.body, range.end)), color)
+    }).collect::<Vec<_>>();
+    paint_marks(ui, &out.galley, out.galley_pos, &marks, look.size);
 
     // Screenshot mode asks where the first misspelled word is drawn.
     if let Some(spell) = spell
         && ui.ctx().data(|d| d.get_temp::<bool>(Id::unique(crate::shots::SPELL_PROBE))).unwrap_or(false)
         && let Some(r) = spell.misspellings(&node.body).first()
     {
-        let c = CCursor::new(byte_to_char(&node.body, r.start) + 1);
+        let c = CCursor::new(display_index(r.start) + 1);
         let rect = out.galley.pos_from_cursor(c).translate(out.galley_pos.to_vec2());
         ui.ctx().data_mut(|d| d.insert_temp(Id::unique(crate::shots::SPELL_POS), rect.center()));
     }
@@ -620,8 +700,8 @@ pub fn body_editor(
                     return None;
                 }
                 let char_index = out.galley.cursor_from_pos(rel.to_vec2()).index.0;
-                let byte = char_to_byte(&node.body, char_index);
-                let previous = char_index.checked_sub(1).map(|i| char_to_byte(&node.body, i));
+                let byte = projection.source_start(char_index, node.body.len());
+                let previous = char_index.checked_sub(1).map(|i| projection.source_start(i, node.body.len()));
                 let at = |r: &Range<usize>| {
                     (r.start <= byte && byte < r.end) || previous.is_some_and(|p| r.start <= p && p < r.end)
                 };
@@ -713,9 +793,82 @@ pub fn body_editor(
         *fmt_focus = Some(id);
     }
     if let Some((_, byte)) = env.goto.take_if(|(n, _)| *n == node.id) {
-        let c = CCursor::new(byte_to_char(&node.body, byte));
+        let c = CCursor::new(display_index(byte));
         let rect = out.galley.pos_from_cursor(c).translate(out.galley_pos.to_vec2());
         ui.scroll_to_rect(rect, Some(Align::Center));
     }
     changed || out.response.changed()
+}
+
+#[cfg(test)]
+mod formatting_tests {
+    use super::*;
+
+    #[test]
+    fn detects_uniform_mixed_and_pending_formatting() {
+        let text = "## **Café** and *tea*\n- More";
+        let bold = selection_formatting(text, 5..9, None);
+        assert_eq!(bold.inline, [true, false, false]);
+        assert_eq!(bold.paragraph, ParagraphStyle::Heading(2));
+        let mixed = selection_formatting(text, 0..text.chars().count(), None);
+        assert_eq!(mixed.inline, [true, true, false]);
+        assert_eq!(mixed.paragraph, ParagraphStyle::Mixed);
+        let caret = selection_formatting(text, 6..6, None);
+        assert!(caret.inline[0]);
+        let pending = selection_formatting("one   two", 4..4, Some([false, false, true]));
+        assert!(pending.inline[2]);
+    }
+
+    #[test]
+    fn formatted_words_are_visible_without_markers() {
+        let raw = "**His right fist** reflexively rested on";
+        let look = Look {
+            size: 18.0, color: Color32::BLACK, weak: Color32::GRAY, manuscript: false, note: Color32::YELLOW,
+        };
+        let job = build_job(raw, 400.0, look, &[], None);
+        assert_eq!(job.text, "His right fist reflexively rested on");
+        assert_eq!(job.sections[0].format.font_id, serif(true, 18.0));
+        let projection = Projection::new(raw);
+        let state = selection_formatting(raw, source_selection(raw, &projection, 10..17), None);
+        assert_eq!(state.inline, [true, false, false]);
+    }
+
+    #[test]
+    fn visible_text_edit_copies_moves_and_deletes_without_touching_markers() {
+        let ctx = egui::Context::default();
+        let id = Id::unique("projected-markers");
+        let source = RefCell::new("**word** plain".to_string());
+        let mut buffer = Buffer::new(&source, Default::default());
+        let frame = |buffer: &mut Buffer<'_>, events| {
+            let mut cursor = None;
+            let mut output = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                cursor = egui::TextEdit::multiline(buffer).id(id).show(ui).cursor_range;
+            });
+            output.textures_delta.clear();
+            (cursor, output.platform_output.commands)
+        };
+        let _ = frame(&mut buffer, vec![]);
+        ctx.memory_mut(|m| m.request_focus(id));
+        let select = |range| {
+            let mut state = TextEditState::load(&ctx, id).unwrap();
+            state.cursor.set_char_range(Some(range));
+            state.store(&ctx, id);
+        };
+        let key = |key| egui::Event::Key {
+            key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE,
+        };
+        select(CCursorRange::two(CCursor::new(0), CCursor::new(4)));
+        let (_, commands) = frame(&mut buffer, vec![egui::Event::Copy]);
+        assert!(commands.iter().any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(s) if s == "word")));
+        select(CCursorRange::one(CCursor::new(0)));
+        let (cursor, _) = frame(&mut buffer, vec![key(Key::ArrowRight)]);
+        assert_eq!(cursor.unwrap().primary.index.0, 1);
+        let _ = frame(&mut buffer, vec![key(Key::Delete)]);
+        assert_eq!(&*source.borrow(), "**wrd** plain");
+        select(CCursorRange::one(CCursor::new(3)));
+        let _ = frame(&mut buffer, vec![egui::Event::Text("s".into())]);
+        assert_eq!(&*source.borrow(), "**wrds** plain");
+        buffer.replace_with("word plain");
+        assert_eq!(&*source.borrow(), "**word** plain");
+    }
 }
