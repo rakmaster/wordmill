@@ -8,6 +8,7 @@
 use super::*;
 use crate::model::{Book, MomentKind, Node, NodeKind};
 use eframe::egui::{Rect, StrokeKind};
+use std::collections::HashSet;
 
 /// What's being dragged in the timeline: a moment's id. Its own type, so it
 /// never mixes with the outline's and cards' drags.
@@ -37,8 +38,8 @@ fn section_name(nums: &HashMap<NodeId, String>, n: &Node) -> String {
     }
 }
 
-/// The timeline's moments, earliest first. A section that's in the trash
-/// isn't shown, and comes back with it.
+/// The timeline's moments, earliest first. A section that's removed or
+/// is inferred to be a part from its title is hidden.
 fn entries(book: &Book) -> Vec<Entry> {
     let nums = book.chapter_numbers();
     book.timeline
@@ -46,7 +47,7 @@ fn entries(book: &Book) -> Vec<Entry> {
         .filter_map(|m| {
             let (section, title, text, told_in, plot) = match &m.what {
                 MomentKind::Section { section } => {
-                    let n = book.find(*section)?;
+                    let n = book.find(*section).filter(|n| n.kind() != NodeKind::Part)?;
                     let plot = n.plot.keys().filter_map(|p| plot::plotline_color(book, *p)).collect();
                     (Some(n.id), section_name(&nums, n), n.synopsis.trim().to_string(), None, plot)
                 }
@@ -62,15 +63,19 @@ fn entries(book: &Book) -> Vec<Entry> {
 
 /// The sections the list offers, with parts as headings: (id, name, is a part, on the timeline).
 fn section_rows(book: &Book) -> Vec<(NodeId, String, bool, bool)> {
-    fn walk(book: &Book, nodes: &[Node], nums: &HashMap<NodeId, String>, out: &mut Vec<(NodeId, String, bool, bool)>) {
+    fn walk(placed: &HashSet<NodeId>, nodes: &[Node], nums: &HashMap<NodeId, String>, out: &mut Vec<(NodeId, String, bool, bool)>) {
         for n in nodes {
             let part = n.kind() == NodeKind::Part;
-            out.push((n.id, section_name(nums, n), part, !part && book.moment_of(n.id).is_some()));
-            walk(book, &n.children, nums, out);
+            out.push((n.id, section_name(nums, n), part, !part && placed.contains(&n.id)));
+            walk(placed, &n.children, nums, out);
         }
     }
+    let placed = book.timeline.iter().filter_map(|moment| match moment.what {
+        MomentKind::Section { section } => Some(section),
+        MomentKind::Event { .. } => None,
+    }).collect();
     let mut out = Vec::new();
-    walk(book, &book.roots, &book.chapter_numbers(), &mut out);
+    walk(&placed, &book.roots, &book.chapter_numbers(), &mut out);
     out
 }
 
@@ -169,13 +174,13 @@ impl App {
             ui.add_space(10.0);
             let mut rects = Vec::with_capacity(list.len());
             for (i, e) in list.iter().enumerate() {
-                let r = self.moment_row(ui, e, i + 1 == list.len(), dragged, &choices, &mut acts);
+                let r = self.moment_row(ui, e, (&list, i), dragged, &choices, &mut acts);
                 rects.push(r);
                 ui.add_space(10.0);
             }
             ui.add_space(30.0);
             // Where a dragged moment would land: before the first row whose middle is below the pointer.
-            if let (Some(src), Some(p)) = (dragged, pointer) {
+            if let (Some(src), Some(p)) = (dragged, pointer.filter(|p| ui.clip_rect().contains(*p))) {
                 let gap = rects.iter().position(|r| p.y < r.center().y).unwrap_or(rects.len());
                 let y = match gap {
                     0 => rects[0].top() - 5.0,
@@ -203,7 +208,7 @@ impl App {
         &mut self,
         ui: &mut egui::Ui,
         e: &Entry,
-        last: bool,
+        position: (&[Entry], usize),
         dragged: Option<NodeId>,
         choices: &[(NodeId, String)],
         acts: &mut Vec<TlAct>,
@@ -234,7 +239,7 @@ impl App {
         // The line runs on to the next moment; sections are solid dots, events rings.
         let line = Stroke::new(2.0, v.widgets.noninteractive.bg_stroke.color);
         let dot_y = card.top() + 14.0;
-        if !last {
+        if position.1 + 1 < position.0.len() {
             p.vline(spine_x, dot_y..=rect.bottom() + 10.0 + 14.0, line);
         }
         let dot = if selected { accent } else { v.text_color() };
@@ -269,9 +274,9 @@ impl App {
                 "Click to edit, drag to move"
             };
             let resp = if dragged.is_none() { resp.on_hover_text(hover) } else { resp };
-            resp.context_menu(|ui| self.moment_menu(ui, e, acts));
+            resp.context_menu(|ui| self.moment_menu(ui, position.0, position.1, acts));
         }
-        if std::mem::take(&mut self.timeline_scroll) && selected {
+        if selected && std::mem::take(&mut self.timeline_scroll) {
             ui.scroll_to_rect(rect, Some(Align::Center));
         }
         rect
@@ -419,14 +424,13 @@ impl App {
         }
     }
 
-    fn moment_menu(&self, ui: &mut egui::Ui, e: &Entry, acts: &mut Vec<TlAct>) {
-        let pos = self.book.timeline.iter().position(|m| m.id == e.id).unwrap_or(0);
-        let ids: Vec<NodeId> = self.book.timeline.iter().map(|m| m.id).collect();
+    fn moment_menu(&self, ui: &mut egui::Ui, entries: &[Entry], pos: usize, acts: &mut Vec<TlAct>) {
+        let e = &entries[pos];
         if ui.add_enabled(pos > 0, egui::Button::new("Move earlier")).clicked() {
-            acts.push(TlAct::Move(e.id, Some(ids[pos - 1])));
+            acts.push(TlAct::Move(e.id, Some(entries[pos - 1].id)));
         }
-        if ui.add_enabled(pos + 1 < ids.len(), egui::Button::new("Move later")).clicked() {
-            acts.push(TlAct::Move(e.id, ids.get(pos + 2).copied()));
+        if ui.add_enabled(pos + 1 < entries.len(), egui::Button::new("Move later")).clicked() {
+            acts.push(TlAct::Move(e.id, entries.get(pos + 2).map(|entry| entry.id)));
         }
         ui.separator();
         if let Some(s) = e.section.or(e.told_in.as_ref().map(|t| t.0)) && ui.button("Open section").clicked() {
@@ -550,5 +554,18 @@ mod tests {
         // The list ticks what's placed.
         let rows = section_rows(&b);
         assert!(rows.iter().any(|r| r.0 == two && r.3));
+    }
+
+    #[test]
+    fn a_section_with_a_part_title_keeps_its_timeline_position() {
+        let mut book = Book::default();
+        let section = book.roots[0].id;
+        let moment = book.add_section_moment(section, None).unwrap();
+        let event = book.add_event("Backstory", None);
+        book.find_mut(section).unwrap().title = "Part One".into();
+        assert_eq!(book.find(section).unwrap().kind(), NodeKind::Part);
+        assert_eq!(entries(&book).iter().map(|e| e.id).collect::<Vec<_>>(), [event]);
+        book.find_mut(section).unwrap().title = "Chapter 1".into();
+        assert_eq!(entries(&book).iter().map(|e| e.id).collect::<Vec<_>>(), [moment, event]);
     }
 }

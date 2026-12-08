@@ -740,6 +740,17 @@ impl App {
         self.selected_char = book.characters.first().map(|c| c.id);
         self.selected_world = book.world.first().map(|e| e.id);
         self.selected = book.roots.first().map(|n| n.id);
+        self.plot_edit = None;
+        self.plot_rename = None;
+        self.plot_scroll_x = 0.0;
+        if matches!(self.outline_filter, Filter::Plotline(_)) {
+            self.outline_filter = Filter::All;
+        }
+        self.timeline_sel = None;
+        self.timeline_typing = None;
+        self.timeline_focus = false;
+        self.timeline_scroll = false;
+        self.sf_typing = None;
         self.log = book
             .goals
             .log_on
