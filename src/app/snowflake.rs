@@ -105,6 +105,9 @@ fn scenes(book: &Book) -> Vec<(NodeId, String, String, String, bool)> {
 
 /// Whether a step has anything in it yet, for the tick in the step list.
 fn started(book: &Book, step: usize) -> bool {
+    fn any_section(nodes: &[Node], predicate: impl Fn(&Node) -> bool + Copy) -> bool {
+        nodes.iter().any(|node| predicate(node) || any_section(&node.children, predicate))
+    }
     let sf = &book.snowflake;
     let some = |s: &str| !s.trim().is_empty();
     match step {
@@ -115,9 +118,9 @@ fn started(book: &Book, step: usize) -> bool {
         4 => book.characters.iter().any(|c| some(&c.synopsis)),
         5 => some(&sf.long),
         6 => book.characters.iter().any(|c| some(&c.description) || some(&c.notes)),
-        7 => scenes(book).iter().any(|s| !s.4),
-        8 => scenes(book).iter().any(|s| !s.4 && some(&s.3)),
-        _ => book.flatten().iter().any(|(id, _, _)| book.find(*id).is_some_and(|n| some(&n.body))),
+        7 => any_section(&book.roots, |n| n.kind() != NodeKind::Part),
+        8 => any_section(&book.roots, |n| n.kind() != NodeKind::Part && some(&n.synopsis)),
+        _ => any_section(&book.roots, |n| some(&n.body)),
     }
 }
 
@@ -164,7 +167,7 @@ impl App {
         ui.add_space(2.0);
         ui.add(egui::Label::new(egui::RichText::new(guide).color(ui.visuals().weak_text_color())).wrap());
         ui.add_space(10.0);
-        let sf = self.book.snowflake.clone();
+        let sf = &self.book.snowflake;
         match step {
             0 => sf_text(ui, acts, BookText::Sentence, &sf.sentence, 2, "One sentence that sums up the book"),
             1 => {
@@ -295,7 +298,7 @@ impl App {
                     return;
                 }
                 ui.add_sized([40.0, 20.0], egui::Label::new(egui::RichText::new(num).weak()));
-                let mut t = title.clone();
+                let mut t = title;
                 if ui.add(egui::TextEdit::singleline(&mut t).hint_text("Scene").desired_width(520.0)).changed() {
                     acts.push(SfAct::SecTitle(id, t));
                 }
@@ -321,7 +324,7 @@ impl App {
                 let name = display(&title, "(untitled)");
                 let name = if num.is_empty() { name.to_string() } else { format!("{num} \u{b7} {name}") };
                 ui.label(egui::RichText::new(name).strong());
-                let mut v = synopsis.clone();
+                let mut v = synopsis;
                 if ui
                     .add(egui::TextEdit::multiline(&mut v).hint_text("What happens, and why it matters").desired_rows(2).desired_width(f32::INFINITY))
                     .changed()

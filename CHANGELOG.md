@@ -12,6 +12,17 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-07
+
+### Fixed
+
+- **Timeline.** Selecting a moment below the visible area scrolls it into view. Move earlier and Move later skip hidden moments, and dropping outside the timeline leaves the order alone. A section whose title makes it a Part is hidden until it becomes a regular section again.
+- **Switching books.** A plot edit or timeline selection from the previous book no longer carries over.
+
+### Changed
+
+- The Timeline and Snowflake worksheet do less work while drawing long outlines. Compatibility tests cover the 0.7 book formats.
+
 ## [0.7.4] - 2026-12-07
 
 ### Added
@@ -404,7 +415,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.7.4...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.7.5...HEAD
+[0.7.5]: https://github.com/rakmaster/wordmill/compare/v0.7.4...v0.7.5
 [0.7.4]: https://github.com/rakmaster/wordmill/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/rakmaster/wordmill/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/rakmaster/wordmill/compare/v0.7.1...v0.7.2

@@ -1936,9 +1936,16 @@ mod tests {
         assert_eq!(b.moment_of(1), Some(7));
         assert_eq!(b.timeline[0].when, "Day 1");
         // 0.7.1: format 12, plotlines.
-        let (b, newer) = parse_book(&book(12, r#"{"id":1,"title":"One","plot":{"7":"a note"}}"#, "")).unwrap();
+        let plot = r#","plotlines":[{"id":7,"name":"Quest"}]"#;
+        let (b, newer) = parse_book(&book(12, r#"{"id":1,"title":"One","plot":{"7":"a note"}}"#, plot)).unwrap();
         assert!(!newer);
+        assert_eq!(b.plotlines[0].name, "Quest");
         assert_eq!(b.roots[0].plot[&7], "a note");
+        // 0.7.3: format 14, a Snowflake summary.
+        let (b, newer) = parse_book(&book(14, r#"{"id":1,"title":"One"}"#, r#","snowflake":{"sentence":"A quest begins"}"#)).unwrap();
+        assert!(!newer);
+        assert_eq!(b.snowflake.sentence, "A quest begins");
+        assert!(b.characters[0].questionnaire.is_empty());
         // 0.6.9: format 11, front and back matter stored as set.
         let (b, _) = parse_book(&book(11, r#"{"id":1,"title":"One"},{"id":2,"title":"Coda","kind":"Front"}"#, "")).unwrap();
         assert_eq!(b.find(2).unwrap().kind(), NodeKind::Front);
@@ -2010,8 +2017,7 @@ mod tests {
 
     #[test]
     fn character_questionnaires_are_optional_and_round_trip_with_the_book() {
-        let mut old = Book::default();
-        old.format_version = 14;
+        let mut old = Book { format_version: 14, ..Book::default() };
         let hero = old.add_character("Hero");
         let other = old.add_character("Other");
         let json = serde_json::to_string(&old).unwrap();
