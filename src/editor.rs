@@ -1,4 +1,4 @@
-use crate::format::{self, ListKind, Style};
+use crate::format::{self, InlineStyle, ListKind, Style};
 use crate::grammar::{self, Found, GrammarChecker};
 use crate::model::{Node, NodeId};
 use crate::search::{self, Query};
@@ -245,10 +245,10 @@ fn char_to_byte(s: &str, c: usize) -> usize {
 }
 
 /// Apply a formatting command to the selection stored for text edit `id`.
-/// Returns true because every command changes the text, restores the resulting
-/// selection, and gives focus back to that edit.
+/// Restores the resulting selection and gives focus back to the edit.
+/// Returns whether the command changed the stored text.
 pub fn apply_format(ui: &egui::Ui, id: Id, text: &mut String, cmd: FormatCmd) -> bool {
-    let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+    let state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
     let sel = state
         .cursor
         .char_range()
@@ -257,21 +257,129 @@ pub fn apply_format(ui: &egui::Ui, id: Id, text: &mut String, cmd: FormatCmd) ->
             a.index.0..b.index.0
         })
         .unwrap_or(0..0);
+    let inline = match cmd {
+        FormatCmd::Bold => Some(InlineStyle::Bold),
+        FormatCmd::Italic => Some(InlineStyle::Italic),
+        FormatCmd::Underline => Some(InlineStyle::Underline),
+        _ => None,
+    };
+    let pending_id = id.with("pending_inline");
+    if let Some(style) = inline {
+        let caret = sel.is_empty().then_some(sel.start);
+        let range = caret.map_or(sel, |at| format::word_at_caret(text, at));
+        if range.is_empty() {
+            let position = range.start;
+            let mut pending = ui.data(|d| d.get_temp::<PendingInline>(pending_id))
+                .filter(|pending| pending.position == position)
+                .unwrap_or(PendingInline { position, styles: [false; 3] });
+            pending.styles[style as usize] ^= true;
+            ui.data_mut(|d| d.insert_temp(pending_id, pending));
+            ui.memory_mut(|m| m.request_focus(id));
+            return false;
+        }
+        ui.data_mut(|d| d.remove::<PendingInline>(pending_id));
+        let before = text.clone();
+        let offset = caret.map(|at| at.saturating_sub(range.start));
+        let new = format::toggle_inline(text, range, style);
+        let new = offset.map_or(new.clone(), |offset| {
+            let at = (new.start + offset).min(new.end);
+            at..at
+        });
+        store_format_cursor(ui, id, state, new);
+        return *text != before;
+    }
+    ui.data_mut(|d| d.remove::<PendingInline>(pending_id));
     let new = match cmd {
-        FormatCmd::Bold => format::toggle_inline(text, sel, "**"),
-        FormatCmd::Italic => format::toggle_inline(text, sel, "*"),
-        FormatCmd::Underline => format::toggle_inline(text, sel, "__"),
+        FormatCmd::Bold | FormatCmd::Italic | FormatCmd::Underline => unreachable!(),
         FormatCmd::Heading(l) => format::toggle_heading(text, sel, l),
         FormatCmd::UnorderedList => format::toggle_list(text, sel, ListKind::Unordered),
         FormatCmd::OrderedList => format::toggle_list(text, sel, ListKind::Ordered),
         FormatCmd::Note => format::toggle_note(text, sel),
     };
-    state
-        .cursor
-        .set_char_range(Some(CCursorRange::two(CCursor::new(new.start), CCursor::new(new.end))));
+    store_format_cursor(ui, id, state, new);
+    true
+}
+
+fn store_format_cursor(ui: &egui::Ui, id: Id, mut state: TextEditState, range: Range<usize>) {
+    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end))));
     state.store(ui.ctx(), id);
     ui.memory_mut(|m| m.request_focus(id));
-    true
+}
+
+#[derive(Clone, Copy)]
+struct PendingInline {
+    position: usize,
+    styles: [bool; 3],
+}
+
+/// Add markers to the next insertion event so TextEdit records it in its own undo history.
+fn format_next_input(ui: &egui::Ui, id: Id) -> Option<(usize, usize)> {
+    let pending_id = id.with("pending_inline");
+    let pending = ui.data(|d| d.get_temp::<PendingInline>(pending_id))?;
+    let cursor = TextEditState::load(ui.ctx(), id).and_then(|state| state.cursor.char_range());
+    if !ui.memory(|m| m.has_focus(id))
+        || !cursor.is_some_and(|c| c.is_empty() && c.primary.index.0 == pending.position)
+        || !pending.styles.contains(&true)
+    {
+        ui.data_mut(|d| d.remove::<PendingInline>(pending_id));
+        return None;
+    }
+    let markers: String = InlineStyle::ALL.into_iter().zip(pending.styles)
+        .filter_map(|(style, on)| on.then_some(style.marker())).collect();
+    let (cancel, cursor_move) = ui.input_mut(|input| {
+        for event in &mut input.events {
+            match event {
+                egui::Event::PointerButton { pressed: true, .. }
+                | egui::Event::Key {
+                    key: Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
+                        | Key::Home | Key::End | Key::Escape | Key::Enter | Key::Backspace | Key::Delete,
+                    pressed: true, ..
+                } => return (true, None),
+                egui::Event::Text(text) | egui::Event::Paste(text)
+                | egui::Event::Ime(egui::ImeEvent::Commit(text))
+                    if !text.is_empty() =>
+                {
+                    let mut formatted = String::new();
+                    let mut close = 0;
+                    for line in text.split_inclusive('\n') {
+                        let body = line.strip_suffix('\n').unwrap_or(line);
+                        let body = body.strip_suffix('\r').unwrap_or(body);
+                        close = 0;
+                        if !body.is_empty() {
+                            formatted.push_str(&markers);
+                            formatted.push_str(body);
+                            formatted.push_str(&markers);
+                            close = markers.len();
+                        }
+                        formatted.push_str(&line[body.len()..]);
+                        if line.ends_with('\n') {
+                            close = 0;
+                        }
+                    }
+                    let end = pending.position + formatted.chars().count();
+                    *text = formatted;
+                    return (true, Some((end, end - close)));
+                }
+                _ => {}
+            }
+        }
+        (false, None)
+    });
+    if cancel {
+        ui.data_mut(|d| d.remove::<PendingInline>(pending_id));
+    }
+    cursor_move
+}
+
+fn place_inside_markers(ui: &egui::Ui, output: &mut egui::text_edit::TextEditOutput, adjustment: Option<(usize, usize)>) {
+    if let Some((end, inside)) = adjustment
+        && output.response.changed()
+        && output.cursor_range.is_some_and(|cursor| cursor.is_empty() && cursor.primary.index.0 == end)
+    {
+        let cursor = CCursorRange::one(CCursor::new(inside));
+        output.state.cursor.set_char_range(Some(cursor));
+        std::mem::take(&mut output.state).store(ui.ctx(), output.response.id);
+    }
 }
 
 /// Tab / Shift+Tab on a list line nests / un-nests the selected list items.
@@ -414,7 +522,8 @@ pub fn styled_multiline(
         let job = build_job(text.as_str(), wrap, look, &[], None);
         ui.fonts_mut(|f| f.layout_job(job))
     };
-    let mut out = egui::TextEdit::multiline(text)
+    let adjustment = format_next_input(ui, id);
+    let mut output = egui::TextEdit::multiline(text)
         .id(id)
         .font(serif(false, size))
         .hint_text(hint)
@@ -422,8 +531,9 @@ pub fn styled_multiline(
         .desired_width(f32::INFINITY)
         .lock_focus(true)
         .layouter(&mut layouter)
-        .show(ui)
-        .response;
+        .show(ui);
+    place_inside_markers(ui, &mut output, adjustment);
+    let mut out = output.response;
     if tabbed {
         out.mark_changed();
     }
@@ -474,7 +584,8 @@ pub fn body_editor(
     }
 
     let width = if look.manuscript { (look.size * COLUMN_EM).min(ui.available_width()) } else { f32::INFINITY };
-    let out = egui::TextEdit::multiline(&mut node.body)
+    let adjustment = format_next_input(ui, id);
+    let mut out = egui::TextEdit::multiline(&mut node.body)
         .id(id)
         .font(serif(false, look.size))
         .desired_width(width)
@@ -483,6 +594,7 @@ pub fn body_editor(
         .layouter(&mut layouter)
         .show(ui);
 
+    place_inside_markers(ui, &mut out, adjustment);
     paint_marks(ui, &out.galley, out.galley_pos, &marks(&node.body, checks), look.size);
 
     // Screenshot mode asks where the first misspelled word is drawn.
