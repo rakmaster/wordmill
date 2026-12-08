@@ -623,7 +623,7 @@ mod tests {
         let _ = click(&mut app, bold, false);
         assert!(ctx.memory(|m| m.has_focus(editor)));
         let from_button = app.book.roots[0].body.clone();
-        assert_eq!(from_button, format!("**{selected}**\nThird line"));
+        assert_eq!(from_button, "- **First line**\n- **Second line**\nThird line");
 
         // Native menu and keyboard shortcuts supply their command to edit_tab.
         let _ = frame(&mut app, vec![], Some(FormatCmd::Bold));
@@ -631,5 +631,16 @@ mod tests {
         let _ = frame(&mut app, vec![], Some(FormatCmd::Bold));
         assert_eq!(app.book.roots[0].body, from_button);
         assert!(ctx.memory(|m| m.has_focus(editor)));
+
+        // Between words, the toggles wait for text without saving empty markers.
+        app.book.roots[0].body = "One   two".into();
+        let mut state = TextEditState::load(&ctx, editor).unwrap();
+        state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(4))));
+        state.store(&ctx, editor);
+        let _ = frame(&mut app, vec![], Some(FormatCmd::Underline));
+        assert_eq!(app.book.roots[0].body, "One   two");
+        let _ = frame(&mut app, vec![egui::Event::Text("a".into())], None);
+        let _ = frame(&mut app, vec![egui::Event::Text("b".into())], None);
+        assert_eq!(app.book.roots[0].body, "One __ab__  two");
     }
 }

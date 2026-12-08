@@ -12,6 +12,13 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-08
+
+### Changed
+
+- Bold, Italic, and Underline toggle the style on the selected text or the word at the caret. Between words, the style applies when typing starts.
+- Headings and lists apply to the selected paragraphs. Mixed selections take the chosen style, and switching list types preserves the items.
+
 ## [0.9.0] - 2026-12-08
 
 ### Fixed
@@ -464,7 +471,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/rakmaster/wordmill/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/rakmaster/wordmill/compare/v0.8.5...v0.9.0
 [0.8.5]: https://github.com/rakmaster/wordmill/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/rakmaster/wordmill/compare/v0.8.3...v0.8.4

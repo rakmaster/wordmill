@@ -295,24 +295,130 @@ pub fn clean_manuscript(text: &str) -> String {
     lines.join("\n")
 }
 
-/// Toggle an inline marker (`**`, `*`, `__`) around the char range `sel`.
-/// Returns the new char selection.
-pub fn toggle_inline(text: &mut String, sel: Range<usize>, marker: &str) -> Range<usize> {
-    let mlen = marker.chars().count();
-    let (a, b) = (char_to_byte(text, sel.start), char_to_byte(text, sel.end));
-    let wrapped = a >= marker.len()
-        && text[..a].ends_with(marker)
-        && text[b..].starts_with(marker)
-        && !(marker == "*" && (text[..a].ends_with("**") && text[b..].starts_with("**")));
-    if wrapped {
-        text.replace_range(b..b + marker.len(), "");
-        text.replace_range(a - marker.len()..a, "");
-        sel.start - mlen..sel.end - mlen
-    } else {
-        text.insert_str(b, marker);
-        text.insert_str(a, marker);
-        sel.start + mlen..sel.end + mlen
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InlineStyle {
+    Bold,
+    Italic,
+    Underline,
+}
+
+impl InlineStyle {
+    pub const ALL: [Self; 3] = [Self::Bold, Self::Italic, Self::Underline];
+
+    pub fn marker(self) -> &'static str {
+        match self {
+            Self::Bold => "**",
+            Self::Italic => "*",
+            Self::Underline => "__",
+        }
     }
+
+    fn active(self, style: Style) -> bool {
+        match self {
+            Self::Bold => style.bold,
+            Self::Italic => style.italic,
+            Self::Underline => style.underline,
+        }
+    }
+
+    fn set(self, style: &mut Style, on: bool) {
+        match self {
+            Self::Bold => style.bold = on,
+            Self::Italic => style.italic = on,
+            Self::Underline => style.underline = on,
+        }
+    }
+}
+
+/// The word at the caret, including apostrophes inside words.
+pub fn word_at_caret(text: &str, caret: usize) -> Range<usize> {
+    let byte = char_to_byte(text, caret);
+    let word_char = |c: char| c.is_alphanumeric() || matches!(c, '\'' | '’');
+    let left = text[..byte].chars().rev().take_while(|&c| word_char(c)).count();
+    let right = text[byte..].chars().take_while(|&c| word_char(c)).count();
+    let range = caret.saturating_sub(left)..caret + right;
+    let word = &text[char_to_byte(text, range.start)..char_to_byte(text, range.end)];
+    if !word.chars().any(char::is_alphanumeric) {
+        return caret..caret;
+    }
+    let start = word.chars().take_while(|c| !c.is_alphanumeric()).count();
+    let end = word.chars().rev().take_while(|c| !c.is_alphanumeric()).count();
+    let range = range.start + start..range.end - end;
+    if caret < range.start || caret > range.end { caret..caret } else { range }
+}
+
+fn write_inline_transition(out: &mut String, from: Style, to: Style) {
+    for style in InlineStyle::ALL {
+        if style.active(from) != style.active(to) {
+            out.push_str(style.marker());
+        }
+    }
+}
+
+/// Set a mixed selection to one style, or clear a style applied throughout.
+/// Only affected paragraphs are rewritten. Their other styles and notes stay intact.
+pub fn toggle_inline(text: &mut String, selection: Range<usize>, target: InlineStyle) -> Range<usize> {
+    if selection.is_empty() {
+        return selection;
+    }
+    let start = char_to_byte(text, selection.start);
+    let end = char_to_byte(text, selection.end);
+    let bounds = selected_paragraphs(text, &selection);
+    let first_char = byte_to_char(text, bounds.start);
+    let source = &text[bounds.clone()];
+    let start = start - bounds.start;
+    let end = end - bounds.start;
+    let styled = spans(source);
+    let mut selected = styled.iter().filter(|(r, style)| {
+        !style.marker && !style.note && r.start < end && start < r.end
+            && source[r.start.max(start)..r.end.min(end)].chars().any(|c| !matches!(c, '\r' | '\n'))
+    }).peekable();
+    if selected.peek().is_none() {
+        return selection;
+    }
+    let on = !selected.all(|(_, style)| target.active(*style));
+
+    let mut rewritten = String::with_capacity(source.len());
+    let mut current = Style::default();
+    let mut mapped_start = None;
+    let mut mapped_end = 0;
+    for (range, original) in styled {
+        if original.marker && !original.note {
+            let line_start = source[..range.start].rfind('\n').map_or(0, |i| i + 1);
+            if range.start == line_start && (original.heading > 0 || original.list) {
+                let line = &source[line_start..];
+                let prefix = list_marker(line).map_or(usize::from(original.heading) + 1, |(_, n)| n);
+                rewritten.push_str(&line[..prefix]);
+            }
+            continue;
+        }
+        for (i, ch) in source[range.clone()].char_indices() {
+            let included = (start..end).contains(&(range.start + i));
+            if original.note || matches!(ch, '\n' | '\r') {
+                write_inline_transition(&mut rewritten, current, Style::default());
+                current = Style::default();
+            } else {
+                let mut style = original;
+                if included {
+                    target.set(&mut style, on);
+                }
+                write_inline_transition(&mut rewritten, current, style);
+                current = style;
+            }
+            if included {
+                mapped_start.get_or_insert(rewritten.len());
+            }
+            rewritten.push(ch);
+            if included {
+                mapped_end = rewritten.len();
+            }
+        }
+    }
+    write_inline_transition(&mut rewritten, current, Style::default());
+    let mapped_start = first_char + byte_to_char(&rewritten, mapped_start.unwrap_or(mapped_end));
+    let mapped_end = first_char + byte_to_char(&rewritten, mapped_end);
+    text.replace_range(bounds, &rewritten);
+    mapped_start..mapped_end
 }
 
 /// Wrap the char range `sel` in a note, or unwrap the note the cursor is in.
@@ -344,16 +450,28 @@ pub fn toggle_note(text: &mut String, sel: Range<usize>) -> Range<usize> {
     sel.start + open..end + open
 }
 
+/// Byte range of the paragraphs touched by a character selection.
+fn selected_paragraphs(text: &str, selection: &Range<usize>) -> Range<usize> {
+    let first = char_to_byte(text, selection.start);
+    let after_last = char_to_byte(text, selection.end);
+    let start = text[..first].rfind('\n').map_or(0, |i| i + 1);
+    // A selected newline belongs to the preceding paragraph.
+    let end = if after_last > first && text.as_bytes()[after_last - 1] == b'\n' {
+        after_last - 1
+    } else {
+        text[after_last..].find('\n').map_or(text.len(), |i| after_last + i)
+    };
+    start..end
+}
+
 /// Set the heading level (0 = plain) of every line touched by `sel`; toggles
-/// off when the first line already has that level.
+/// off when all selected lines already have that level.
 pub fn toggle_heading(text: &mut String, sel: Range<usize>, level: u8) -> Range<usize> {
-    let a = char_to_byte(text, sel.start);
-    let b = char_to_byte(text, sel.end);
-    let start = text[..a].rfind('\n').map_or(0, |p| p + 1);
-    let end = text[b..].find('\n').map_or(text.len(), |p| b + p);
-    let region = text[start..end].to_string();
-    let first_level = heading_level(&region);
-    let target = if first_level == level { 0 } else { level };
+    let bounds = selected_paragraphs(text, &sel);
+    let start = bounds.start;
+    let end = bounds.end;
+    let region = &text[bounds];
+    let target = if region.split('\n').all(|line| heading_level(line) == level) { 0 } else { level };
 
     let new_region: Vec<String> = region
         .split('\n')
@@ -375,21 +493,17 @@ pub fn toggle_heading(text: &mut String, sel: Range<usize>, level: u8) -> Range<
 }
 
 /// Turn every line touched by `sel` into a list item, or remove that list
-/// marker when the first non-blank line already has the requested kind.
+/// marker when every non-blank line already has the requested kind.
 /// Numbered lists are renumbered from 1 across the touched non-blank lines.
 pub fn toggle_list(text: &mut String, sel: Range<usize>, kind: ListKind) -> Range<usize> {
-    let a = char_to_byte(text, sel.start);
-    let b = char_to_byte(text, sel.end);
-    let start = text[..a].rfind('\n').map_or(0, |p| p + 1);
-    let end = text[b..].find('\n').map_or(text.len(), |p| b + p);
-    let region = text[start..end].to_string();
+    let bounds = selected_paragraphs(text, &sel);
+    let start = bounds.start;
+    let end = bounds.end;
+    let region = &text[bounds];
     let lines: Vec<&str> = region.split('\n').collect();
-    let first_kind = lines
-        .iter()
-        .find(|l| !l.trim().is_empty())
-        .and_then(|l| list_marker(l))
-        .map(|(k, _)| k);
-    let target = if first_kind == Some(kind) { None } else { Some(kind) };
+    let mut non_blank = lines.iter().filter(|line| !line.trim().is_empty()).peekable();
+    let remove = non_blank.peek().is_some() && non_blank.all(|line| list_marker(line).is_some_and(|(k, _)| k == kind));
+    let target = (!remove).then_some(kind);
     let mut counts: Vec<(usize, usize)> = Vec::new();
 
     let new_region = lines
@@ -429,6 +543,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inline_formatting_splits_runs_and_unifies_mixed_selections() {
+        for target in InlineStyle::ALL {
+            let marker = target.marker();
+            let mut text = format!("{marker}one two three{marker}");
+            let start = marker.len() + 4;
+            let selected = toggle_inline(&mut text, start..start + 3, target);
+            assert_eq!(text, format!("{marker}one {marker}two{marker} three{marker}"));
+            assert_eq!(&text[selected], "two");
+
+            let end = text.chars().count();
+            let selected = toggle_inline(&mut text, 0..end, target);
+            assert_eq!(text, format!("{marker}one two three{marker}"));
+            toggle_inline(&mut text, selected, target);
+            assert_eq!(text, "one two three");
+        }
+    }
+
+    #[test]
+    fn inline_formatting_preserves_other_styles_and_notes() {
+        let mut text = "*Café* and [[ignore **these**]] tea".to_string();
+        let end = text.chars().count();
+        toggle_inline(&mut text, 0..end, InlineStyle::Bold);
+        let styled = spans(&text);
+        assert!(styled.iter().any(|(r, s)| &text[r.clone()] == "Café" && s.bold && s.italic));
+        assert!(styled.iter().any(|(r, s)| &text[r.clone()] == "ignore **these**" && s.note));
+        assert_eq!(word_at_caret("«l’été»", 3), 1..6);
+        assert_eq!(word_at_caret("one   two", 4), 4..4);
+
+        let mut unclosed_note = "A line [[an unfinished note".to_string();
+        let end = unclosed_note.chars().count();
+        toggle_inline(&mut unclosed_note, 0..end, InlineStyle::Bold);
+        assert_eq!(unclosed_note, "**A line **[[an unfinished note");
+    }
+
+    #[test]
+    fn paragraph_formatting_skips_the_unselected_next_line() {
+        let mut text = "Café\nNext".to_string();
+        let selected = "Café\n".chars().count();
+        toggle_heading(&mut text, 0..selected, 2);
+        assert_eq!(text, "## Café\nNext");
+
+        let mut text = "Café\nNext".to_string();
+        toggle_list(&mut text, 0..selected, ListKind::Unordered);
+        assert_eq!(text, "- Café\nNext");
+    }
+
+    #[test]
+    fn paragraph_formatting_applies_to_mixed_selections() {
+        let mut text = "## First\nSecond".to_string();
+        let end = text.chars().count();
+        let selection = toggle_heading(&mut text, 0..end, 2);
+        assert_eq!(text, "## First\n## Second");
+        toggle_heading(&mut text, selection, 3);
+        assert_eq!(text, "### First\n### Second");
+
+        let mut text = "- First\nSecond\n1. Third".to_string();
+        let end = text.chars().count();
+        let selection = toggle_list(&mut text, 0..end, ListKind::Unordered);
+        assert_eq!(text, "- First\n- Second\n- Third");
+        let selection = toggle_list(&mut text, selection, ListKind::Ordered);
+        assert_eq!(text, "1. First\n2. Second\n3. Third");
+        toggle_list(&mut text, selection, ListKind::Ordered);
+        assert_eq!(text, "First\nSecond\nThird");
+    }
+
+    #[test]
     fn parses_inline_styles() {
         let sp = spans("a **b** *c*");
         let bold: Vec<_> = sp.iter().filter(|(_, s)| s.bold && !s.marker).collect();
@@ -451,10 +631,10 @@ mod tests {
     #[test]
     fn toggle_wraps_and_unwraps() {
         let mut t = String::from("hello world");
-        let sel = toggle_inline(&mut t, 0..5, "**");
+        let sel = toggle_inline(&mut t, 0..5, InlineStyle::Bold);
         assert_eq!(t, "**hello** world");
         assert_eq!(sel, 2..7);
-        let sel = toggle_inline(&mut t, sel, "**");
+        let sel = toggle_inline(&mut t, sel, InlineStyle::Bold);
         assert_eq!(t, "hello world");
         assert_eq!(sel, 0..5);
     }
@@ -483,11 +663,11 @@ mod tests {
     #[test]
     fn list_toggle_and_conversion() {
         let mut t = String::from("one\ntwo\nthree");
-        toggle_list(&mut t, 0..7, ListKind::Unordered);
+        let selection = toggle_list(&mut t, 0..7, ListKind::Unordered);
         assert_eq!(t, "- one\n- two\nthree");
-        toggle_list(&mut t, 0..7, ListKind::Ordered);
+        let selection = toggle_list(&mut t, selection, ListKind::Ordered);
         assert_eq!(t, "1. one\n2. two\nthree");
-        toggle_list(&mut t, 0..7, ListKind::Ordered);
+        toggle_list(&mut t, selection, ListKind::Ordered);
         assert_eq!(t, "one\ntwo\nthree");
     }
 
