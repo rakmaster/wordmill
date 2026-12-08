@@ -1,0 +1,437 @@
+//! Front matter and the Format tab.
+
+use crate::{icons, pages};
+use crate::icons::Icon;
+use crate::model::{BodyFont, ChapterHeading, CopyrightTemplate, FirstLine, HeadingAlign, NodeId, SceneBreak};
+use eframe::egui::{Align, Align2, FontId, Sense, Stroke, self, vec2};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
+use super::{App, Front, fmt_thousands, shade};
+
+impl App {
+    fn set_cover(&mut self, bytes: &[u8]) {
+        match crate::portrait::encode_cover(bytes) {
+            Ok(b64) => {
+                self.snapshot();
+                self.book.front.cover = Some(b64);
+                self.dirty = true;
+                self.message = "Cover updated".into();
+            }
+            Err(e) => self.message = e,
+        }
+    }
+
+    fn cover_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        let Some(b64) = self.book.front.cover.as_ref() else {
+            self.cover_tex = None;
+            return None;
+        };
+        let mut h = DefaultHasher::new();
+        b64.hash(&mut h);
+        let sig = h.finish();
+        if let Some((s, tex)) = &self.cover_tex
+            && *s == sig {
+                return Some(tex.clone());
+            }
+        let img = crate::portrait::decode(b64)?;
+        let tex = ctx.load_texture("cover", img, egui::TextureOptions::LINEAR);
+        self.cover_tex = Some((sig, tex.clone()));
+        Some(tex)
+    }
+
+    pub(super) fn front_ui(&mut self, ui: &mut egui::Ui, f: Front) {
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.add_space(8.0);
+            ui.heading(f.label());
+            ui.add_space(8.0);
+            match f {
+                Front::Cover => self.cover_ui(ui),
+                Front::TitlePage => self.title_page_ui(ui),
+                Front::Copyright => self.copyright_ui(ui),
+            }
+        });
+    }
+
+    fn cover_ui(&mut self, ui: &mut egui::Ui) {
+        let dropped = ui.ctx().input(|i| i.raw.dropped_files.clone());
+        if let Some(file) = dropped.first() {
+            match file.bytes() {
+                Ok(bytes) => self.set_cover(&bytes),
+                Err(e) => self.message = format!("Read failed: {e}"),
+            }
+        }
+        let tex = self.cover_texture(ui.ctx());
+        let mut choose = false;
+        let mut remove = false;
+        ui.horizontal_top(|ui| {
+            let size = vec2(200.0, 320.0);
+            match &tex {
+                Some(t) => {
+                    ui.add(egui::Image::new(t).max_size(size).corner_radius(3.0));
+                }
+                None => {
+                    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                    let v = ui.visuals();
+                    ui.painter().rect_stroke(
+                        rect,
+                        6.0,
+                        Stroke::new(1.0, v.weak_text_color()),
+                        egui::StrokeKind::Inside,
+                    );
+                    icons::paint(
+                        ui.painter(),
+                        egui::Rect::from_center_size(rect.center() - vec2(0.0, 18.0), vec2(30.0, 30.0)),
+                        Icon::Cover,
+                        v.weak_text_color(),
+                    );
+                    ui.painter().text(
+                        rect.center() + vec2(0.0, 16.0),
+                        Align2::CENTER_CENTER,
+                        "Drop an image here\nor choose a file",
+                        FontId::proportional(12.0),
+                        v.weak_text_color(),
+                    );
+                    if resp.clicked() {
+                        choose = true;
+                    }
+                }
+            }
+            ui.add_space(12.0);
+            ui.vertical(|ui| {
+                ui.label("JPG or PNG. Stores recommend 1600 \u{d7} 2560 pixels (a 1 : 1.6 shape).");
+                ui.weak("It's the ebook's cover and its first screen in Format.");
+                ui.add_space(8.0);
+                if ui.button("Choose image\u{2026}").clicked() {
+                    choose = true;
+                }
+                if tex.is_some() && ui.button("Remove cover").clicked() {
+                    remove = true;
+                }
+            });
+        });
+        if choose
+            && let Some(path) = rfd::FileDialog::new().add_filter("Image", &["jpg", "jpeg", "png"]).pick_file() {
+                match std::fs::read(&path) {
+                    Ok(b) => self.set_cover(&b),
+                    Err(e) => self.message = format!("Could not read image: {e}"),
+                }
+            }
+        if remove {
+            self.snapshot();
+            self.book.front.cover = None;
+            self.dirty = true;
+        }
+    }
+
+    fn title_page_ui(&mut self, ui: &mut egui::Ui) {
+        let book = &mut self.book;
+        let mut changed = false;
+        egui::Grid::new("title_page").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
+            for (label, value, hint) in [
+                ("Title", &mut book.title, "Your book's title"),
+                ("Subtitle", &mut book.front.subtitle, "Optional"),
+                ("Author", &mut book.author, "Name as it appears on the cover"),
+                ("Publisher", &mut book.front.publisher, "Optional"),
+            ] {
+                ui.label(label);
+                changed |= ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(360.0)).changed();
+                ui.end_row();
+            }
+        });
+        ui.add_space(8.0);
+        ui.weak("The author's name also fills in the copyright notice.");
+        self.dirty |= changed;
+    }
+
+    fn copyright_ui(&mut self, ui: &mut egui::Ui) {
+        let mut changed = false;
+        let before = self.book.front.copyright;
+        ui.horizontal(|ui| {
+            ui.label("Template");
+            egui::ComboBox::from_id_salt("copyright_template")
+                .selected_text(before.label())
+                .width(240.0)
+                .show_ui(ui, |ui| {
+                    for t in CopyrightTemplate::ALL {
+                        changed |= ui.selectable_value(&mut self.book.front.copyright, t, t.label()).changed();
+                    }
+                });
+        });
+        // Switching to custom text starts from the notice you had.
+        if before != CopyrightTemplate::Custom
+            && self.book.front.copyright == CopyrightTemplate::Custom
+            && self.book.front.copyright_custom.trim().is_empty()
+        {
+            let mut tmp = self.book.clone();
+            tmp.front.copyright = before;
+            self.book.front.copyright_custom = tmp.copyright_text();
+        }
+        ui.add_space(8.0);
+        let year_hint = crate::model::current_year().to_string();
+        let author_hint = if self.book.author.trim().is_empty() { "The author".to_string() } else { self.book.author.clone() };
+        let f = &mut self.book.front;
+        if f.copyright == CopyrightTemplate::Custom {
+            changed |= ui
+                .add(egui::TextEdit::multiline(&mut f.copyright_custom).desired_rows(12).desired_width(f32::INFINITY))
+                .changed();
+        } else {
+            egui::Grid::new("copyright_fields").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
+                for (label, value, hint) in [
+                    ("Year", &mut f.copyright_year, year_hint.as_str()),
+                    ("Copyright holder", &mut f.copyright_holder, author_hint.as_str()),
+                    ("ISBN", &mut f.isbn, "Optional"),
+                    ("Edition", &mut f.edition, "First edition"),
+                ] {
+                    ui.label(label);
+                    changed |= ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(300.0)).changed();
+                    ui.end_row();
+                }
+            });
+            changed |= ui.checkbox(&mut f.fiction_notice, "Add \u{201c}This is a work of fiction\u{2026}\u{201d}").changed();
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new("Preview").weak().small());
+            let text = self.book.copyright_text();
+            egui::Frame::group(ui.style()).inner_margin(12.0).show(ui, |ui| {
+                ui.set_max_width(520.0);
+                ui.label(text);
+            });
+        }
+        self.dirty |= changed;
+    }
+
+    // ---------- Format tab ----------
+
+    pub(super) fn format_tab(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let key = pages::key(&self.book, self.format_device, self.format_text, ctx.pixels_per_point());
+        if self.format_cache.as_ref().is_none_or(|(k, _)| *k != key) {
+            let layout = pages::paginate(&ctx, &self.book, self.format_device, self.format_text);
+            self.format_cache = Some((key, Arc::new(layout)));
+        }
+        let layout = self.format_cache.as_ref().unwrap().1.clone();
+        let cover = self.cover_texture(&ctx);
+
+        egui::Panel::top("format_toolbar").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("format_device")
+                    .selected_text(self.format_device.label())
+                    .show_ui(ui, |ui| {
+                        for d in pages::Device::ALL {
+                            ui.selectable_value(&mut self.format_device, d, d.label());
+                        }
+                    });
+                egui::ComboBox::from_id_salt("format_text")
+                    .selected_text(self.format_text.label())
+                    .show_ui(ui, |ui| {
+                        for t in pages::TextSize::ALL {
+                            ui.selectable_value(&mut self.format_text, t, t.label());
+                        }
+                    });
+                ui.label(format!(
+                    "{} screens on this {}",
+                    fmt_thousands(layout.body_pages),
+                    self.format_device.label().to_lowercase()
+                ))
+                .on_hover_text(
+                    "Ebooks reflow to each reader's screen and text size, so this count changes with the device. \
+                     Chapters always start on a new screen. The cover, title page and copyright aren't counted.",
+                );
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
+                    let v = ui.visuals();
+                    let on = self.format_thumbs;
+                    let accent = v.selection.stroke.color;
+                    if on {
+                        ui.painter().rect_filled(rect, 5.0, accent.gamma_multiply(0.15));
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(rect, 5.0, v.widgets.hovered.bg_fill);
+                    }
+                    let color = if on { accent } else { v.text_color() };
+                    icons::paint(ui.painter(), rect.shrink(4.0), Icon::Thumbnails, color);
+                    if resp.on_hover_text(if on { "Hide page thumbnails" } else { "Show page thumbnails" }).clicked() {
+                        self.format_thumbs = !self.format_thumbs;
+                    }
+                });
+            });
+        });
+
+        egui::Panel::left("book_style").resizable(false).exact_size(220.0).show(ui, |ui| self.book_style_ui(ui));
+
+        if self.format_thumbs {
+            egui::Panel::right("thumbs")
+                .resizable(false)
+                .exact_size(132.0)
+                .show(ui, |ui| self.thumbs_ui(ui, &layout, cover.as_ref()));
+        }
+
+        let canvas = shade(ui.visuals(), 0.08);
+        let mut open: Option<(Option<NodeId>, pages::PageKind)> = None;
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(canvas)).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let gap = 28.0;
+            let row_h = layout.page.y + gap;
+            let mut area = egui::ScrollArea::vertical().id_salt("format_pages").auto_shrink(false);
+            if let Some(i) = self.format_jump.take() {
+                area = area.vertical_scroll_offset(i as f32 * row_h);
+            }
+            area.show_rows(ui, row_h, layout.pages.len(), |ui, range| {
+                self.format_page = range.start;
+                for i in range {
+                    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+                    let rect = egui::Rect::from_center_size(
+                        egui::pos2(row.center().x, row.top() + gap / 2.0 + layout.page.y / 2.0),
+                        layout.page,
+                    );
+                    let page = &layout.pages[i];
+                    pages::paint_page(ui.painter(), rect, &layout, page, cover.as_ref());
+                    let resp = ui.interact(rect, ui.scope_id().with(("page", i)), Sense::click());
+                    if resp.on_hover_text("Double-click to edit").double_clicked() {
+                        open = Some((page.section, page.kind));
+                    }
+                }
+            });
+        });
+        if let Some((section, kind)) = open {
+            self.show_text();
+            match kind {
+                pages::PageKind::Cover => self.front = Some(Front::Cover),
+                pages::PageKind::Title => self.front = Some(Front::TitlePage),
+                pages::PageKind::Copyright => self.front = Some(Front::Copyright),
+                pages::PageKind::Body(_) => {
+                    if let Some(id) = section {
+                        self.selected = Some(id);
+                        self.scroll_request = Some(id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn thumbs_ui(&mut self, ui: &mut egui::Ui, layout: &pages::Layout, cover: Option<&egui::TextureHandle>) {
+        let w = 84.0;
+        let h = w * layout.page.y / layout.page.x;
+        let row_h = h + 30.0;
+        let current = self.format_page;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut area = egui::ScrollArea::vertical().id_salt("format_thumbs").auto_shrink(false);
+        // Follow the page view, but only when it moves, so the thumbnails
+        // can still be scrolled on their own.
+        if current != self.thumb_followed {
+            self.thumb_followed = current;
+            let r = &self.thumb_range;
+            if !(r.start < current && current + 1 < r.end) {
+                area = area.vertical_scroll_offset((current as f32 - 1.0).max(0.0) * row_h);
+            }
+        }
+        let shown = area.show_rows(
+            ui,
+            row_h,
+            layout.pages.len(),
+            |ui, range| {
+                for i in range {
+                    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
+                    let rect = egui::Rect::from_min_size(egui::pos2(row.center().x - w / 2.0, row.top() + 8.0), vec2(w, h));
+                    let v = ui.visuals();
+                    let page = &layout.pages[i];
+                    pages::paint_thumb(ui.painter(), rect, layout, page, cover);
+                    let on = i == current;
+                    let stroke = if on {
+                        Stroke::new(2.0, v.selection.stroke.color)
+                    } else {
+                        Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color)
+                    };
+                    ui.painter().rect_stroke(rect, 1.0, stroke, egui::StrokeKind::Outside);
+                    let label = match page.kind {
+                        pages::PageKind::Cover => "Cover".to_string(),
+                        pages::PageKind::Title => "Title page".to_string(),
+                        pages::PageKind::Copyright => "Copyright".to_string(),
+                        pages::PageKind::Body(n) => n.to_string(),
+                    };
+                    ui.painter().text(
+                        egui::pos2(row.center().x, rect.bottom() + 11.0),
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::proportional(11.0),
+                        if on { v.selection.stroke.color } else { v.weak_text_color() },
+                    );
+                    if resp.clicked() {
+                        self.format_jump = Some(i);
+                    }
+                }
+            },
+        );
+        let first = (shown.state.clamped_offset().y / row_h).floor().max(0.0) as usize;
+        let count = (shown.inner_rect.height() / row_h).ceil() as usize;
+        self.thumb_range = first..first + count;
+    }
+
+    fn book_style_ui(&mut self, ui: &mut egui::Ui) {
+        let before = self.book.style;
+        let st = &mut self.book.style;
+        ui.add_space(6.0);
+        ui.heading("Book style");
+        ui.weak("How the published ebook looks.");
+        ui.add_space(6.0);
+        let combo = |ui: &mut egui::Ui, label: &str, id: &str, current: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
+            ui.label(egui::RichText::new(label).small().weak());
+            egui::ComboBox::from_id_salt(id).selected_text(current).width(190.0).show_ui(ui, |ui| add(ui));
+            ui.add_space(4.0);
+        };
+        let font_label = |f: BodyFont| match f {
+            BodyFont::Serif => "Serif (Crimson Text)",
+            BodyFont::Sans => "Sans serif (Noto Sans)",
+        };
+        combo(ui, "Body font", "style_font", font_label(st.body_font), &mut |ui| {
+            for f in [BodyFont::Serif, BodyFont::Sans] {
+                ui.selectable_value(&mut st.body_font, f, font_label(f));
+            }
+        });
+        let heading_label = |h: ChapterHeading| match h {
+            ChapterHeading::NumberAndTitle => "Number and title",
+            ChapterHeading::TitleOnly => "Title only",
+            ChapterHeading::NumberOnly => "Number only",
+        };
+        combo(ui, "Chapter heading", "style_heading", heading_label(st.chapter_heading), &mut |ui| {
+            for h in [ChapterHeading::NumberAndTitle, ChapterHeading::TitleOnly, ChapterHeading::NumberOnly] {
+                ui.selectable_value(&mut st.chapter_heading, h, heading_label(h));
+            }
+        });
+        let align_label = |a: HeadingAlign| match a {
+            HeadingAlign::Center => "Centred",
+            HeadingAlign::Left => "Left",
+        };
+        combo(ui, "Heading alignment", "style_align", align_label(st.heading_align), &mut |ui| {
+            for a in [HeadingAlign::Center, HeadingAlign::Left] {
+                ui.selectable_value(&mut st.heading_align, a, align_label(a));
+            }
+        });
+        combo(ui, "Scene break", "style_break", st.scene_break.label(), &mut |ui| {
+            for b in SceneBreak::ALL {
+                ui.selectable_value(&mut st.scene_break, b, b.label());
+            }
+        });
+        let first_label = |f: FirstLine| match f {
+            FirstLine::Flush => "Flush left",
+            FirstLine::FlushCaps => "Flush left, opening words in capitals",
+            FirstLine::Indent => "Indented",
+        };
+        combo(ui, "First paragraph", "style_first", first_label(st.first_line), &mut |ui| {
+            for f in [FirstLine::Flush, FirstLine::FlushCaps, FirstLine::Indent] {
+                ui.selectable_value(&mut st.first_line, f, first_label(f));
+            }
+        });
+        ui.checkbox(&mut st.justify, "Justify text");
+        if self.book.style != before {
+            self.dirty = true;
+        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            if ui.button("Export EPUB…").clicked() {
+                self.export_epub();
+            }
+            if ui.button("Export PDF…").clicked() {
+                self.pdf_open = true;
+            }
+        });
+    }
+}
