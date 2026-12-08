@@ -49,3 +49,6 @@ fn main() -> eframe::Result {
         Box::new(|cc| Ok(Box::new(app::App::new(cc, shots::from_args())))),
     )
 }
+
+#[cfg(test)]
+mod long_book;
