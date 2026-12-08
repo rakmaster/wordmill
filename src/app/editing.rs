@@ -341,9 +341,10 @@ impl App {
         }
     }
 
-    fn format_bar(ui: &mut egui::Ui) -> Option<FormatCmd> {
+    fn format_bar(ui: &mut egui::Ui) -> (Option<FormatCmd>, bool) {
         let mut fmt = None;
-        ui.horizontal(|ui| {
+        let mut pointer_on_menu = false;
+        let toolbar = ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.add_space(2.0);
             for (label, cmd, hover) in [
@@ -386,6 +387,7 @@ impl App {
                             fmt = Some(cmd);
                         }
                     }
+                    pointer_on_menu |= ui.rect_contains_pointer(ui.min_rect());
                 });
             egui::ComboBox::from_id_salt("fmt_list")
                 .selected_text("List")
@@ -399,6 +401,7 @@ impl App {
                             fmt = Some(cmd);
                         }
                     }
+                    pointer_on_menu |= ui.rect_contains_pointer(ui.min_rect());
                 });
             ui.separator();
             if ui
@@ -412,7 +415,7 @@ impl App {
                 fmt = Some(FormatCmd::Note);
             }
         });
-        fmt
+        (fmt, toolbar.response.contains_pointer() || pointer_on_menu)
     }
 
     pub(super) fn edit_tab(&mut self, ui: &mut egui::Ui, mut fmt: Option<FormatCmd>) {
@@ -465,14 +468,15 @@ impl App {
         }
 
         let writing = (self.side == Side::Text && self.front.is_none()) || self.side == Side::World;
+        let mut pointer_on_formatting = false;
         if writing {
             let text = self.side == Side::Text;
             let mut enter_focus = false;
             egui::Panel::top("format_bar").show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if let Some(c) = Self::format_bar(ui) {
-                        fmt = Some(c);
-                    }
+                    let (command, pointer_inside) = Self::format_bar(ui);
+                    fmt = command.or(fmt);
+                    pointer_on_formatting = pointer_inside;
                     if text {
                         ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                             enter_focus = ui
@@ -487,6 +491,15 @@ impl App {
                 self.toggle_focus(ui.ctx());
             }
         }
+
+        let keep_focus = pointer_on_formatting
+            && self.fmt_focus.is_some_and(|id| ui.memory(|m| m.has_focus(id)));
+        let surrender = keep_focus.then(|| {
+            // egui otherwise drops the text selection on clicks outside its widget.
+            ui.ctx().options_mut(|options| {
+                std::mem::replace(&mut options.input_options.surrender_focus_on, egui::SurrenderFocusOn::Never)
+            })
+        });
 
         egui::CentralPanel::default().show(ui, |ui| {
             let matches = if self.find.open && !self.find.query.needle.is_empty() {
@@ -532,5 +545,91 @@ impl App {
                 Side::History => self.history_ui(ui),
             }
         });
+        if let Some(surrender) = surrender {
+            ui.ctx().options_mut(|options| options.input_options.surrender_focus_on = surrender);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::text::{CCursor, CCursorRange};
+    use egui::text_edit::TextEditState;
+
+    #[test]
+    fn formatting_controls_keep_the_manuscript_selection() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, None);
+        app.spell_on = false;
+        app.grammar_on = false;
+        app.book.roots[0].body = "First line\nSecond line\nThird line".into();
+        let editor = egui::Id::unique(("body", app.book.roots[0].id));
+        let frame = |app: &mut App, events, format_command| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.edit_tab(ui, format_command));
+            output.textures_delta.clear();
+            output
+        };
+        let location = |output: egui::FullOutput, label: &str| {
+            let bounds = output.platform_output.accesskit_update.unwrap().nodes.into_iter()
+                .find_map(|(_, node)| {
+                    let matches = node.label() == Some(label) || node.value() == Some(label);
+                    matches.then(|| node.bounds()).flatten()
+                })
+                .unwrap_or_else(|| panic!("Missing formatting control: {label}"));
+            egui::pos2(((bounds.x0 + bounds.x1) / 2.0) as f32, ((bounds.y0 + bounds.y1) / 2.0) as f32)
+        };
+        let click = |app: &mut App, point, pressed| {
+            frame(app, vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::PointerButton {
+                    pos: point, button: egui::PointerButton::Primary, pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ], None)
+        };
+        let _ = frame(&mut app, vec![], None);
+        let mut state = TextEditState::load(&ctx, editor).unwrap();
+        state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new("First line\nSecond line".len()))));
+        state.store(&ctx, editor);
+        ctx.memory_mut(|m| m.request_focus(editor));
+
+        let list = location(frame(&mut app, vec![], None), "List");
+        let _ = click(&mut app, list, true);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
+        let _ = click(&mut app, list, false);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
+        let bullet = location(frame(&mut app, vec![], None), "•  Bulleted list");
+        let _ = click(&mut app, bullet, true);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
+        let _ = click(&mut app, bullet, false);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
+        assert_eq!(app.book.roots[0].body, "- First line\n- Second line\nThird line");
+        let selection = TextEditState::load(&ctx, editor).unwrap().cursor.char_range().unwrap();
+        let [start, end] = selection.sorted_cursors();
+        let selected = "- First line\n- Second line";
+        assert_eq!(&app.book.roots[0].body[start.index.0..end.index.0], selected);
+
+        let bold = location(frame(&mut app, vec![], None), "B");
+        let _ = click(&mut app, bold, true);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
+        let _ = click(&mut app, bold, false);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
+        let from_button = app.book.roots[0].body.clone();
+        assert_eq!(from_button, format!("**{selected}**\nThird line"));
+
+        // Native menu and keyboard shortcuts supply their command to edit_tab.
+        let _ = frame(&mut app, vec![], Some(FormatCmd::Bold));
+        assert_eq!(app.book.roots[0].body, format!("{selected}\nThird line"));
+        let _ = frame(&mut app, vec![], Some(FormatCmd::Bold));
+        assert_eq!(app.book.roots[0].body, from_button);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
     }
 }
