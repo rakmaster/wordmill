@@ -96,7 +96,7 @@ fn long_book_baseline() {
     fonts::install(&mut definitions);
     ctx.set_fonts(definitions);
     let mut page_count = 0;
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         page_count = measure("E-reader pagination", || {
             pages::paginate(
                 ui.ctx(),
@@ -108,6 +108,7 @@ fn long_book_baseline() {
             .len()
         });
     });
+    output.textures_delta.clear();
     assert!(page_count > 0);
     println!("{spelling} spelling flags, {grammar} grammar flags, {page_count} pages");
 }

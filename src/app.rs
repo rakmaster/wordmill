@@ -5854,7 +5854,9 @@ mod tests {
 
         let frame = |app: &mut App, time| {
             let input = egui::RawInput { time: Some(time), ..Default::default() };
-            let _ = context.egui_ctx.run_ui(input, |ui| app.autosave(ui.ctx()));
+            let mut output = context.egui_ctx.run_ui(input, |ui| app.autosave(ui.ctx()));
+            // No renderer consumes texture updates in this headless test.
+            output.textures_delta.clear();
         };
         frame(&mut app, 0.0);
         frame(&mut app, autosave::DELAY_SECS - 1.0);
