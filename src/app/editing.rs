@@ -558,7 +558,7 @@ mod tests {
     use egui::text_edit::TextEditState;
 
     #[test]
-    fn formatting_popup_keeps_the_manuscript_selection() {
+    fn formatting_controls_keep_the_manuscript_selection() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
@@ -567,13 +567,13 @@ mod tests {
         app.grammar_on = false;
         app.book.roots[0].body = "First line\nSecond line\nThird line".into();
         let editor = egui::Id::unique(("body", app.book.roots[0].id));
-        let frame = |app: &mut App, events| {
+        let frame = |app: &mut App, events, format_command| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
                 events,
                 ..Default::default()
             };
-            let mut output = ctx.run_ui(input, |ui| app.edit_tab(ui, None));
+            let mut output = ctx.run_ui(input, |ui| app.edit_tab(ui, format_command));
             output.textures_delta.clear();
             output
         };
@@ -593,20 +593,20 @@ mod tests {
                     pos: point, button: egui::PointerButton::Primary, pressed,
                     modifiers: egui::Modifiers::NONE,
                 },
-            ])
+            ], None)
         };
-        let _ = frame(&mut app, vec![]);
+        let _ = frame(&mut app, vec![], None);
         let mut state = TextEditState::load(&ctx, editor).unwrap();
         state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new("First line\nSecond line".len()))));
         state.store(&ctx, editor);
         ctx.memory_mut(|m| m.request_focus(editor));
 
-        let list = location(frame(&mut app, vec![]), "List");
+        let list = location(frame(&mut app, vec![], None), "List");
         let _ = click(&mut app, list, true);
         assert!(ctx.memory(|m| m.has_focus(editor)));
         let _ = click(&mut app, list, false);
         assert!(ctx.memory(|m| m.has_focus(editor)));
-        let bullet = location(frame(&mut app, vec![]), "•  Bulleted list");
+        let bullet = location(frame(&mut app, vec![], None), "•  Bulleted list");
         let _ = click(&mut app, bullet, true);
         assert!(ctx.memory(|m| m.has_focus(editor)));
         let _ = click(&mut app, bullet, false);
@@ -614,6 +614,22 @@ mod tests {
         assert_eq!(app.book.roots[0].body, "- First line\n- Second line\nThird line");
         let selection = TextEditState::load(&ctx, editor).unwrap().cursor.char_range().unwrap();
         let [start, end] = selection.sorted_cursors();
-        assert_eq!(&app.book.roots[0].body[start.index.0..end.index.0], "- First line\n- Second line");
+        let selected = "- First line\n- Second line";
+        assert_eq!(&app.book.roots[0].body[start.index.0..end.index.0], selected);
+
+        let bold = location(frame(&mut app, vec![], None), "B");
+        let _ = click(&mut app, bold, true);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
+        let _ = click(&mut app, bold, false);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
+        let from_button = app.book.roots[0].body.clone();
+        assert_eq!(from_button, format!("**{selected}**\nThird line"));
+
+        // Native menu and keyboard shortcuts supply their command to edit_tab.
+        let _ = frame(&mut app, vec![], Some(FormatCmd::Bold));
+        assert_eq!(app.book.roots[0].body, format!("{selected}\nThird line"));
+        let _ = frame(&mut app, vec![], Some(FormatCmd::Bold));
+        assert_eq!(app.book.roots[0].body, from_button);
+        assert!(ctx.memory(|m| m.has_focus(editor)));
     }
 }

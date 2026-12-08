@@ -12,6 +12,12 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-08
+
+### Fixed
+
+- The formatting toolbar keeps the caret and selection in the editor while using formatting buttons or menus. Selected lines stay selected after applying a list style.
+
 ## [0.8.5] - 2026-12-08
 
 ### Added
@@ -458,7 +464,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.8.5...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/rakmaster/wordmill/compare/v0.8.5...v0.9.0
 [0.8.5]: https://github.com/rakmaster/wordmill/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/rakmaster/wordmill/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/rakmaster/wordmill/compare/v0.8.2...v0.8.3
