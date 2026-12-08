@@ -12,6 +12,11 @@ below when it changes.
 
 ## [Unreleased]
 
+### Added
+
+- Check for the latest stable Wordmill release in Settings and open the appropriate macOS download.
+- Report a Problem from Settings or the macOS Help menu. The public GitHub form starts with your installed Wordmill and operating system versions.
+
 ## [0.8.4] - 2026-12-08
 
 ### Added

@@ -32,6 +32,7 @@ pub enum MenuAction {
     ToggleGrammar,
     FocusMode,
     Settings,
+    ReportProblem,
     CleanSpacing,
     Format(FormatCmd),
 }
@@ -62,6 +63,7 @@ impl MenuAction {
             "grammar_on" => Self::ToggleGrammar,
             "focus" => Self::FocusMode,
             "settings" => Self::Settings,
+            "report_problem" => Self::ReportProblem,
             "clean_spacing" => Self::CleanSpacing,
             "fmt_bold" => Self::Format(FormatCmd::Bold),
             "fmt_italic" => Self::Format(FormatCmd::Italic),
@@ -197,7 +199,9 @@ impl NativeMenu {
             &item("fmt_note", "Note to Yourself", Some(Accelerator::new(Some(cmd | Modifiers::SHIFT), Code::KeyN))),
         ]);
 
-        let _ = menu.append_items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &format_menu]);
+        let help_menu = Submenu::new("Help", true);
+        let _ = help_menu.append_items(&[&item("report_problem", "Report a Problem…", None)]);
+        let _ = menu.append_items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &format_menu, &help_menu]);
         menu.init_for_nsapp();
 
         Self { _menu: menu, undo, spell_on, grammar_on, focus }
