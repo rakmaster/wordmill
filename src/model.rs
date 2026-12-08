@@ -314,6 +314,26 @@ pub struct Character {
     pub voice_direction: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub facts: Vec<Fact>,
+    #[serde(default, skip_serializing_if = "CharacterQuestionnaire::is_empty")]
+    pub questionnaire: CharacterQuestionnaire,
+}
+
+/// Private writing prompts on a character sheet.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CharacterQuestionnaire {
+    pub backstory: String,
+    pub wants: String,
+    pub fears: String,
+    pub voice: String,
+}
+
+impl CharacterQuestionnaire {
+    fn is_empty(&self) -> bool {
+        [&self.backstory, &self.wants, &self.fears, &self.voice]
+            .iter()
+            .all(|answer| answer.is_empty())
+    }
 }
 
 fn default_genre() -> String {
@@ -689,7 +709,8 @@ pub enum DropPos {
 /// 6: section status. 7: section point of view. 8: section labels.
 /// 9: facts and who's here. 10: dismissed story checks. 11: front and back
 /// matter. 12: plotlines. 13: the timeline. 14: the Snowflake worksheet.
-pub const FORMAT_VERSION: u32 = 14;
+/// 15: character questionnaires.
+pub const FORMAT_VERSION: u32 = 15;
 
 /// Optional writing goals for a book. Each is off until the author sets it,
 /// and they only ever describe what has been written, never what hasn't.
@@ -1985,6 +2006,33 @@ mod tests {
         assert!(c.set_fact("goal", "  "));
         assert_eq!(c.fact("goal"), "");
         assert_eq!(c.facts.len(), 1);
+    }
+
+    #[test]
+    fn character_questionnaires_are_optional_and_round_trip_with_the_book() {
+        let mut old = Book::default();
+        old.format_version = 14;
+        let hero = old.add_character("Hero");
+        let other = old.add_character("Other");
+        let json = serde_json::to_string(&old).unwrap();
+        assert!(!json.contains("\"questionnaire\""));
+        let (mut book, newer) = parse_book(&json).unwrap();
+        assert!(!newer);
+        assert!(book.find_character_mut(hero).unwrap().questionnaire.is_empty());
+
+        let answers = CharacterQuestionnaire {
+            backstory: "Grew up at sea.\nLeft home at sixteen.".into(),
+            wants: "A place to call home".into(),
+            fears: "Deep water".into(),
+            voice: "Short sentences".into(),
+        };
+        book.find_character_mut(hero).unwrap().questionnaire = answers.clone();
+        book.format_version = FORMAT_VERSION;
+        let json = serde_json::to_string(&book).unwrap();
+        let (mut reloaded, newer) = parse_book(&json).unwrap();
+        assert!(!newer);
+        assert_eq!(reloaded.find_character_mut(hero).unwrap().questionnaire, answers);
+        assert!(reloaded.find_character_mut(other).unwrap().questionnaire.is_empty());
     }
 
     #[test]

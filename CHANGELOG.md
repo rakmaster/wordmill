@@ -12,6 +12,16 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-07
+
+### Added
+
+- **Character questionnaires.** Open **Questionnaire** on any character sheet for optional writing prompts about backstory, wants, fears and dialogue voice. Each character's answers are saved with the book.
+
+### Changed
+
+- **Book format version 15.** The book now stores questionnaire answers. Older books open with blank questionnaires. An older Wordmill opens books saved in this version without their file path, so saving there asks for a new file.
+
 ## [0.7.3] - 2026-12-06
 
 ### Added
@@ -394,7 +404,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.7.4...HEAD
+[0.7.4]: https://github.com/rakmaster/wordmill/compare/v0.7.3...v0.7.4
 [0.7.3]: https://github.com/rakmaster/wordmill/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/rakmaster/wordmill/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/rakmaster/wordmill/compare/v0.6.9...v0.7.1
