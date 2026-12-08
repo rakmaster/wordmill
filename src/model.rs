@@ -869,6 +869,18 @@ pub fn parse_book(json: &str) -> Result<(Book, bool), String> {
     Ok((book, newer))
 }
 
+/// Load a book through the same parser used for imported and historical data.
+pub fn read_book_file(path: &std::path::Path) -> Result<(Book, bool), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    parse_book(&text)
+}
+
+/// Persist the book as UTF-8 JSON without truncating the previous save.
+pub fn write_book_file(path: &std::path::Path, book: &Book) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(book).map_err(|e| e.to_string())?;
+    crate::autosave::write_atomically(path, &text).map_err(|e| e.to_string())
+}
+
 impl Node {
     pub fn kind(&self) -> NodeKind {
         self.kind.unwrap_or_else(|| infer_kind(&self.title))
@@ -1895,7 +1907,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_books_saved_by_each_0_6_release() {
+    fn reads_book_formats_6_through_14() {
         let book = |v: u32, root: &str, extra: &str| {
             format!(
                 r#"{{"format_version":{v},"title":"A","next_id":9,"characters":[{{"id":5,"name":"Mara"{facts}}}],
@@ -2078,7 +2090,17 @@ mod tests {
     }
 
     #[test]
-    fn reads_books_saved_by_each_0_5_release() {
+    fn an_unversioned_book_is_read_as_format_1() {
+        let (book, newer) = parse_book(
+            r#"{"title":"Legacy","next_id":2,"roots":[{"id":1,"title":"Chapter One","body":"Some text."}]}"#,
+        ).unwrap();
+        assert!(!newer);
+        assert_eq!(book.format_version, 1);
+        assert_eq!(book.find(1).unwrap().body, "Some text.");
+    }
+
+    #[test]
+    fn reads_book_formats_2_through_5() {
         // 0.4.x: format 2, no goals.
         let (b, newer) = parse_book(r#"{"format_version":2,"title":"A","roots":[],"next_id":1}"#).unwrap();
         assert!(!newer);

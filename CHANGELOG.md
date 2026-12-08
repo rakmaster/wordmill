@@ -12,6 +12,11 @@ below when it changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Documented the `.novel` format and verified that autosave upgrades an older book while preserving its previous version in History.
+- Added an app-level autosave and reopen check for the full *Jane Eyre* fixture, plus coverage that protects books from newer formats.
+
 ## [0.8.1] - 2026-12-08
 
 ### Changed
