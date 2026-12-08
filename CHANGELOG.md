@@ -12,6 +12,8 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-08
+
 ### Added
 
 - Check for the latest stable Wordmill release in Settings and open the appropriate macOS download.
@@ -456,7 +458,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.8.4...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.8.5...HEAD
+[0.8.5]: https://github.com/rakmaster/wordmill/compare/v0.8.4...v0.8.5
 [0.8.4]: https://github.com/rakmaster/wordmill/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/rakmaster/wordmill/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/rakmaster/wordmill/compare/v0.8.1...v0.8.2
