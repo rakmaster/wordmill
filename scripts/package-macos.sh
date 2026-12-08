@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build a universal (Apple silicon + Intel) Wordmill.app and zip it as
-# dist/Wordmill-<version>-macos.zip. Runs locally or in the release workflow.
+# universal, Apple silicon and Intel ZIPs. Runs locally or in the release workflow.
 # The app is not code-signed, so macOS asks for confirmation the first time
 # it is opened (right-click > Open).
 set -euo pipefail
@@ -53,6 +53,4 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-zip="dist/Wordmill-${version}-macos.zip"
-ditto -c -k --keepParent "$app" "$zip"
-echo "$zip"
+scripts/zip-macos.sh "$app" "dist/Wordmill-${version}"

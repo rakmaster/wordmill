@@ -70,6 +70,10 @@ Grouped by where they live in the app. Each release's details are in [CHANGELOG.
 - **Menus** — native File, Edit and Settings… (⌘,) menus on macOS; in-window menus elsewhere.
 - **Icon** — a windmill wheel; a layered Liquid Glass icon on macOS 26 that follows the system icon style. `scripts/build-icon.sh` redraws it.
 
+## macOS downloads
+
+The [latest release](https://github.com/rakmaster/wordmill/releases/latest) offers smaller ZIPs for Apple silicon (`macos-arm64.zip`) and Intel (`macos-x86_64.zip`). The universal `macos.zip` works on both.
+
 ## Build & Run
 
 Requires a recent stable [Rust toolchain](https://rustup.rs/).
