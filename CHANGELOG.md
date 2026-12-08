@@ -12,6 +12,11 @@ below when it changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Split the application shell into feature modules for editing, the outline, file handling, preview, History, audio, and related views.
+- Updated the JSON dependency and replaced a yanked transitive dependency in the lockfile.
+
 ## [0.8.2] - 2026-12-08
 
 ### Changed

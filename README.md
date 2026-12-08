@@ -123,8 +123,8 @@ To release:
 
 ```
 src/
-  app.rs         application shell, menus, panels, windows
-  app/           import & export and Settings parts of the app
+  app.rs         application state, startup and frame dispatch
+  app/           editing, outline, preview, audio and other feature modules
   audio.rs       dialogue attribution and ElevenLabs audio-script export
   elevenlabs.rs  API key storage, voice list, sample playback, audio generation
   editor.rs      manuscript editor widget and formatting commands
