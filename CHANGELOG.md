@@ -12,6 +12,10 @@ below when it changes.
 
 ## [Unreleased]
 
+### Added
+
+- Added smaller macOS downloads for Apple silicon and Intel alongside the universal ZIP.
+
 ## [0.8.3] - 2026-12-08
 
 ### Changed
