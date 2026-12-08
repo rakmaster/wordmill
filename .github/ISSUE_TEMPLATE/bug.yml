@@ -1,0 +1,39 @@
+name: Report a problem
+description: Tell us about a problem you ran into in Wordmill.
+body:
+  - type: markdown
+    attributes:
+      value: Reports are public. Please remove private manuscript text and personal information before submitting.
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: List the steps from opening Wordmill to seeing the problem.
+    validations:
+      required: true
+  - type: input
+    id: wordmill_version
+    attributes:
+      label: Wordmill version
+      description: Find it in Settings or About Wordmill.
+    validations:
+      required: true
+  - type: input
+    id: os_version
+    attributes:
+      label: Operating system and version
+      placeholder: macOS 27.3
+    validations:
+      required: true

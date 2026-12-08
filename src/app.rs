@@ -275,6 +275,8 @@ mod timeline;
 use outline_filter::Filter;
 mod import_export;
 mod preferences;
+mod reporting;
+mod updates;
 mod screenshots;
 mod document;
 mod outline;
@@ -336,6 +338,7 @@ pub struct App {
     import_text: String,
     import_mode: ImportMode,
     settings_open: bool,
+    update_check: updates::Check,
     /// Contact details for the title page of Word and ODT manuscripts.
     contact: crate::contact::Contact,
     pdf_open: bool,
@@ -516,6 +519,7 @@ impl App {
             import_text: String::new(),
             import_mode: ImportMode::Combined,
             settings_open: false,
+            update_check: updates::Check::default(),
             audio_cache: None,
             audio_flag: None,
             audio_focus: None,
@@ -718,6 +722,9 @@ impl eframe::App for App {
                     MenuAction::ToggleGrammar => self.grammar_on = !self.grammar_on,
                     MenuAction::FocusMode => self.toggle_focus(&ctx),
                     MenuAction::Settings => self.settings_open = true,
+                    MenuAction::ReportProblem => {
+                        ctx.open_url(egui::OpenUrl::new_tab(reporting::report_url()));
+                    }
                     MenuAction::Format(cmd) => fmt = Some(cmd),
                     MenuAction::CleanSpacing => {
                         self.clean_manuscript_spacing();

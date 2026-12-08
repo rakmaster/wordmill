@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Build a universal (Apple silicon + Intel) Wordmill.app and zip it as
 # universal, Apple silicon and Intel ZIPs. Runs locally or in the release workflow.
-# The app is not code-signed, so macOS asks for confirmation the first time
-# it is opened (right-click > Open).
+# See the macOS downloads section of README.md for first-launch approval.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

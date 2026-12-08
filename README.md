@@ -66,13 +66,17 @@ Grouped by where they live in the app. Each release's details are in [CHANGELOG.
 
 - **Layout** — Edit and Format tabs; an icon rail on the left of Edit for Text, Characters, Background, Audio and History.
 - **Look** — warm paper panels, a white page and rust highlights, matching wordmill.app, with a warm charcoal dark mode. Choose light, dark or the system setting in Settings → Appearance.
-- **Settings** — topics on the left (Editor, Grammar, Appearance, Manuscripts, Export, Audio service) with a search box, and each topic's settings on the right. Everything saves as soon as it changes and is remembered between launches.
+- **Settings** — topics on the left (Editor, Grammar, Appearance, Manuscripts, Export, Audio service, Updates) with a search box, and each topic's settings on the right. Everything saves as soon as it changes and is remembered between launches.
 - **Menus** — native File, Edit and Settings… (⌘,) menus on macOS; in-window menus elsewhere.
 - **Icon** — a windmill wheel; a layered Liquid Glass icon on macOS 26 that follows the system icon style. `scripts/build-icon.sh` redraws it.
 
 ## macOS downloads
 
 The [latest release](https://github.com/rakmaster/wordmill/releases/latest) offers smaller ZIPs for Apple silicon (`macos-arm64.zip`) and Intel (`macos-x86_64.zip`). The universal `macos.zip` works on both.
+
+To update, open **Settings → Updates → Check for Updates** in Wordmill and choose **Download update** when a newer version is available. Save your work and quit Wordmill. Open the ZIP, then replace the old Wordmill app in Applications with the new copy.
+
+If macOS blocks a copy you downloaded from the official release, try opening it first, then go to **System Settings → Privacy & Security → Open Anyway** if the option is available. See [Apple’s instructions](https://support.apple.com/en-us/102445).
 
 ## Build & Run
 
@@ -105,7 +109,7 @@ To release:
    ```
 3. The Release workflow checks the tag matches `Cargo.toml`, runs the tests, builds a universal `Wordmill.app`, and opens a **draft** GitHub release with the changelog notes, `Wordmill-x.y.z-macos.zip`, and the same zip as `Wordmill-macos.zip`. Check the draft, then publish it. Publishing makes it the latest release, which is what https://wordmill.app downloads (`releases/latest/download/Wordmill-macos.zip`).
 
-`scripts/package-macos.sh` builds the same zip locally into `dist/`. The app isn't code-signed yet, so the first launch needs right-click → Open.
+`scripts/package-macos.sh` builds the universal and architecture-specific ZIPs locally into `dist/`. The [macOS downloads](#macos-downloads) section covers first-launch approval.
 
 ## Keyboard shortcuts
 

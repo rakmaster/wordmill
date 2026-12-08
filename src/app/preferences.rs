@@ -200,6 +200,14 @@ impl App {
                 ui.weak("EPUB and PDF follow the Book style in the Format tab, which is saved with each book.");
             }
             Topic::AudioService => self.audio_service_ui(ui),
+            Topic::Updates => {
+                self.update_check.show(ui);
+                ui.separator();
+                if ui.button("Report a Problem").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(reporting::report_url()));
+                }
+                ui.weak("GitHub reports are public. Remove private manuscript text before submitting.");
+            }
         }
     }
 
