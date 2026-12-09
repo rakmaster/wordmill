@@ -50,6 +50,7 @@ impl App {
                 self.tab = Tab::Format;
                 self.format_device = pages::Device::Ereader;
                 self.format_thumbs = true;
+                self.format_inspector = true;
             }
             Shot::FrontMatter => self.front = Some(Front::Copyright),
             Shot::Characters => {

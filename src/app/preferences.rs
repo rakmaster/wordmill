@@ -16,6 +16,7 @@ impl App {
         self.format_device = s.format_device;
         self.format_text = s.format_text;
         self.format_thumbs = s.format_thumbnails;
+        self.format_inspector = s.format_inspector;
         self.pdf_size = s.pdf_size;
         self.pdf_chapters_on_right = s.pdf_chapters_on_right;
         self.settings_topic = s.settings_topic;
@@ -34,6 +35,7 @@ impl App {
             format_device: self.format_device,
             format_text: self.format_text,
             format_thumbnails: self.format_thumbs,
+            format_inspector: self.format_inspector,
             pdf_size: self.pdf_size,
             pdf_chapters_on_right: self.pdf_chapters_on_right,
             settings_topic: self.settings_topic,

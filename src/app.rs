@@ -311,6 +311,7 @@ pub struct App {
     format_text: pages::TextSize,
     format_cache: Option<(u64, Arc<pages::Layout>)>,
     format_thumbs: bool,
+    format_inspector: bool,
     /// Page to scroll the Format view to.
     format_jump: Option<usize>,
     /// First page visible in the Format view.
@@ -499,6 +500,7 @@ impl App {
             format_text: pages::TextSize::default(),
             format_cache: None,
             format_thumbs: true,
+            format_inspector: true,
             format_jump: None,
             format_page: 0,
             thumb_range: 0..0,

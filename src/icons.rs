@@ -12,7 +12,6 @@ pub enum Icon {
     Cover,
     TitlePage,
     Copyright,
-    Thumbnails,
     History,
     /// Section status: a flag.
     Status,
@@ -131,13 +130,6 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             for y in [3.5, 8.0, 12.5] {
                 p.circle_filled(at(4.0, y), 1.6 * u, color);
                 p.add(line(&[(7.5, y), (14.5, y)]));
-            }
-        }
-        Icon::Thumbnails => {
-            boxed(1.5, 2.5, 14.5, 13.5, 1.5);
-            p.add(line(&[(10.0, 2.5), (10.0, 13.5)]));
-            for y in [5.0, 8.0, 11.0] {
-                p.add(line(&[(11.5, y), (13.0, y)]));
             }
         }
     }

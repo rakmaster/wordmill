@@ -236,35 +236,57 @@ impl App {
                     "Ebooks reflow to each reader's screen and text size, so this count changes with the device. \
                      Chapters always start on a new screen. The cover, title page and copyright aren't counted.",
                 );
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 24.0), Sense::click());
-                    let v = ui.visuals();
-                    let on = self.format_thumbs;
-                    let accent = v.selection.stroke.color;
-                    if on {
-                        ui.painter().rect_filled(rect, 5.0, accent.gamma_multiply(0.15));
-                    } else if resp.hovered() {
-                        ui.painter().rect_filled(rect, 5.0, v.widgets.hovered.bg_fill);
-                    }
-                    let color = if on { accent } else { v.text_color() };
-                    icons::paint(ui.painter(), rect.shrink(4.0), Icon::Thumbnails, color);
-                    if resp.on_hover_text(if on { "Hide page thumbnails" } else { "Show page thumbnails" }).clicked() {
-                        self.format_thumbs = !self.format_thumbs;
-                    }
-                });
             });
         });
 
-        egui::Panel::left("book_style").resizable(false).exact_size(220.0).show(ui, |ui| self.book_style_ui(ui));
-
+        let canvas = shade(ui.visuals(), 0.08);
         if self.format_thumbs {
-            egui::Panel::right("thumbs")
+            egui::Panel::left("thumbs")
                 .resizable(false)
                 .exact_size(132.0)
-                .show(ui, |ui| self.thumbs_ui(ui, &layout, cover.as_ref()));
+                .show(ui, |ui| {
+                    if Self::format_panel_header(ui, "Pages", "<<") {
+                        self.format_thumbs = false;
+                    }
+                    self.thumbs_ui(ui, &layout, cover.as_ref());
+                });
+        } else {
+            egui::Panel::left("thumbs_tab")
+                .resizable(false)
+                .exact_size(48.0)
+                .show_separator_line(false)
+                .frame(egui::Frame::NONE.fill(canvas).inner_margin(4.0))
+                .show(ui, |ui| {
+                    if Self::format_panel_arrow(ui, ">>").on_hover_text("Show page thumbnails").clicked() {
+                        self.format_thumbs = true;
+                    }
+                });
         }
 
-        let canvas = shade(ui.visuals(), 0.08);
+        if self.format_inspector {
+            egui::Panel::right("book_style")
+                .resizable(false)
+                .exact_size(240.0)
+                .show(ui, |ui| {
+                    if Self::format_panel_header(ui, "Book style", ">>") {
+                        self.format_inspector = false;
+                    }
+                    egui::ScrollArea::vertical().id_salt("book_style_controls").auto_shrink(false)
+                        .show(ui, |ui| self.book_style_ui(ui));
+                });
+        } else {
+            egui::Panel::right("book_style_tab")
+                .resizable(false)
+                .exact_size(48.0)
+                .show_separator_line(false)
+                .frame(egui::Frame::NONE.fill(canvas).inner_margin(4.0))
+                .show(ui, |ui| {
+                    if Self::format_panel_arrow(ui, "<<").on_hover_text("Show book style").clicked() {
+                        self.format_inspector = true;
+                    }
+                });
+        }
+
         let mut open: Option<(Option<NodeId>, pages::PageKind)> = None;
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(canvas)).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -305,6 +327,19 @@ impl App {
                 }
             }
         }
+    }
+
+    fn format_panel_header(ui: &mut egui::Ui, title: &str, arrow: &str) -> bool {
+        ui.horizontal(|ui| {
+            ui.heading(title);
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                Self::format_panel_arrow(ui, arrow).on_hover_text(format!("Hide {title}")).clicked()
+            }).inner
+        }).inner
+    }
+
+    fn format_panel_arrow(ui: &mut egui::Ui, arrow: &str) -> egui::Response {
+        ui.add(egui::Button::new(arrow).wrap_mode(egui::TextWrapMode::Extend).min_size(vec2(36.0, 24.0)))
     }
 
     fn thumbs_ui(&mut self, ui: &mut egui::Ui, layout: &pages::Layout, cover: Option<&egui::TextureHandle>) {
@@ -368,10 +403,8 @@ impl App {
     fn book_style_ui(&mut self, ui: &mut egui::Ui) {
         let before = self.book.style;
         let st = &mut self.book.style;
-        ui.add_space(6.0);
-        ui.heading("Book style");
-        ui.weak("How the published ebook looks.");
-        ui.add_space(6.0);
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Typography").strong());
         let combo = |ui: &mut egui::Ui, label: &str, id: &str, current: &str, add: &mut dyn FnMut(&mut egui::Ui)| {
             ui.label(egui::RichText::new(label).small().weak());
             egui::ComboBox::from_id_salt(id).selected_text(current).width(190.0).show_ui(ui, |ui| add(ui));
@@ -386,6 +419,10 @@ impl App {
                 ui.selectable_value(&mut st.body_font, f, font_label(f));
             }
         });
+        ui.checkbox(&mut st.justify, "Justify text");
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(egui::RichText::new("Chapters and scenes").strong());
         let heading_label = |h: ChapterHeading| match h {
             ChapterHeading::NumberAndTitle => "Number and title",
             ChapterHeading::TitleOnly => "Title only",
@@ -420,12 +457,13 @@ impl App {
                 ui.selectable_value(&mut st.first_line, f, first_label(f));
             }
         });
-        ui.checkbox(&mut st.justify, "Justify text");
         if self.book.style != before {
             self.dirty = true;
         }
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(egui::RichText::new("Export").strong());
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Export EPUB…").clicked() {
                 self.export_epub();
             }
@@ -433,5 +471,48 @@ impl App {
                 self.pdf_open = true;
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_arrows_reverse_when_collapsed_and_fit_on_one_line() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, None);
+        let frame = |app: &mut App| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.format_tab(ui));
+            output.textures_delta.clear();
+            let mut arrows = output.platform_output.accesskit_update.unwrap().nodes.into_iter()
+                .filter_map(|(_, node)| {
+                    let label = node.label()?;
+                    if !matches!(label, "<<" | ">>") {
+                        return None;
+                    }
+                    Some((label.to_string(), node.bounds()?))
+                }).collect::<Vec<_>>();
+            arrows.sort_by(|a, b| a.1.x0.total_cmp(&b.1.x0));
+            arrows
+        };
+        let _ = frame(&mut app);
+        let open = frame(&mut app);
+        assert_eq!(open.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), ["<<", ">>"]);
+
+        app.format_thumbs = false;
+        app.format_inspector = false;
+        let _ = frame(&mut app);
+        let closed = frame(&mut app);
+        assert_eq!(closed.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), [">>", "<<"]);
+        for (_, bounds) in closed {
+            assert!(bounds.width() >= 36.0 && bounds.height() <= 26.0, "{bounds:?}");
+        }
     }
 }
