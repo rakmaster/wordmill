@@ -12,6 +12,12 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-09
+
+### Added
+
+- Select manuscript text in the Format tab and apply bold, italic, underline, headings, and lists with the formatting toolbar or keyboard shortcuts. Formatting is shared with Edit, and the preview keeps the selection as the book reflows.
+
 ## [0.9.4] - 2026-12-09
 
 ### Changed
@@ -490,7 +496,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/rakmaster/wordmill/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/rakmaster/wordmill/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/rakmaster/wordmill/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/rakmaster/wordmill/compare/v0.9.1...v0.9.2

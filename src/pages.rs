@@ -12,6 +12,7 @@ use eframe::egui::{self, Align, Color32, FontId, Galley, Pos2, Rect, Stroke, Vec
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
+use std::ops::Range;
 
 /// Text and paper colours. Pages stay light in dark mode, like a real reader.
 pub const PAPER: Color32 = Color32::from_rgb(0xFF, 0xFF, 0xFF);
@@ -109,7 +110,13 @@ pub enum PageKind {
 
 /// Part of one laid-out text block that sits on a page. Coordinates are
 /// relative to the page's text area.
+pub struct SourceText {
+    pub section: NodeId,
+    pub characters: Vec<Range<usize>>,
+}
+
 pub struct Frag {
+    pub source: Option<Arc<SourceText>>,
     pub galley: Arc<Galley>,
     /// Centred galleys have x = 0 in the middle of the text column.
     pub centered: bool,
@@ -118,6 +125,17 @@ pub struct Frag {
     /// Galley y where this fragment starts, and its height.
     pub from: f32,
     pub height: f32,
+}
+
+impl Frag {
+    pub fn origin(&self, rect: Rect, layout: &Layout) -> Pos2 {
+        let x = if self.centered { layout.text_width() / 2.0 } else { 0.0 };
+        rect.min + layout.margin + vec2(x, self.y - self.from)
+    }
+
+    pub fn contains_row(&self, y: f32) -> bool {
+        (self.from..self.from + self.height).contains(&y)
+    }
 }
 
 pub struct Page {
@@ -168,6 +186,7 @@ pub fn key(book: &Book, device: Device, size: TextSize, pixels_per_point: f32) -
 
 /// One block of text to place: a paragraph, heading or ornament.
 struct Block {
+    source: Option<Arc<SourceText>>,
     galley: Arc<Galley>,
     centered: bool,
     space_before: f32,
@@ -210,7 +229,7 @@ impl Builder<'_> {
 
     fn push(&mut self, job: LayoutJob, centered: bool, space_before: f32, section: Option<NodeId>) -> &mut Block {
         let galley = self.galley(job, centered);
-        self.blocks.push(Block { galley, centered, space_before, new_page: None, keep_with_next: false, section });
+        self.blocks.push(Block { source: None, galley, centered, space_before, new_page: None, keep_with_next: false, section });
         self.blocks.last_mut().unwrap()
     }
 
@@ -223,37 +242,45 @@ impl Builder<'_> {
     }
 
     /// A paragraph of body text with its inline bold/italic/underline.
-    fn paragraph(&self, line: &str, indent: bool, caps: bool, justify: bool) -> LayoutJob {
-        let mut job = LayoutJob { justify, ..Default::default() };
+    fn paragraph(&self, line: &str, source: &[Range<usize>], indent: bool, caps: bool, heading: bool) -> (LayoutJob, Vec<Range<usize>>) {
+        let mut job = LayoutJob { justify: self.style.justify && !heading, ..Default::default() };
         let mut first = true;
         // Opening words in capitals: up to the third space of visible text.
         let mut caps_left = if caps { 3 } else { 0 };
+        let mut characters = Vec::new();
+        let mut first_char = 0;
         for (range, st) in format::spans(line) {
-            let mut text = line[range].to_string();
-            if st.marker {
-                if st.list && text.trim_start().starts_with('-') {
-                    text = "\u{2022}  ".into();
-                } else if st.list {
-                    // Keep "1. " numbers.
-                } else {
-                    continue;
-                }
+            let raw = &line[range.clone()];
+            let end_char = first_char + raw.chars().count();
+            let positions = &source[first_char..end_char];
+            first_char = end_char;
+            if st.marker && !st.list {
+                continue;
             }
-            if caps_left > 0 {
-                let mut out = String::new();
-                for c in text.chars() {
+            let mut text = String::new();
+            if st.marker && st.list && raw.trim_start().starts_with('-') {
+                text.push_str("•  ");
+                caps_left = (caps_left - 2).max(0);
+                let marker = positions.first().unwrap().start..positions.last().unwrap().end;
+                characters.extend([marker.clone(), marker.clone(), marker]);
+            } else {
+                for (ch, position) in raw.chars().zip(positions) {
                     if caps_left > 0 {
-                        if c == ' ' {
+                        if ch == ' ' {
                             caps_left -= 1;
                         }
-                        out.extend(c.to_uppercase());
+                        for capital in ch.to_uppercase() {
+                            text.push(capital);
+                            characters.push(position.clone());
+                        }
                     } else {
-                        out.push(c);
+                        text.push(ch);
+                        characters.push(position.clone());
                     }
                 }
-                text = out;
             }
-            let mut f = self.fmt(self.size, st.bold, st.italic, INK);
+            let size = if heading { self.size * 1.1 } else { self.size };
+            let mut f = self.fmt(size, st.bold || heading, st.italic, INK);
             if st.underline {
                 f.underline = Stroke::new(1.0, INK);
             }
@@ -261,7 +288,7 @@ impl Builder<'_> {
             first = false;
             job.append(&text, lead, f);
         }
-        job
+        (job, characters)
     }
 
     fn chapter_heading(&mut self, node: &Node, number: Option<&String>, opener: bool) {
@@ -297,8 +324,12 @@ impl Builder<'_> {
         let mut fresh = true; // next paragraph follows a heading or break
         let mut space = self.size * 1.6;
         // Inline notes never print.
-        let body = format::strip_notes(&node.body);
-        for line in body.lines() {
+        let mut offset = 0;
+        for raw in node.body.split_inclusive('\n') {
+            let start = offset;
+            offset += raw.len();
+            let cleaned = format::strip_notes(raw);
+            let line = cleaned.trim_end();
             let t = line.trim();
             if t.is_empty() {
                 continue;
@@ -315,18 +346,40 @@ impl Builder<'_> {
                 fresh = true;
                 continue;
             }
+            let notes = format::notes(raw);
+            let mut notes = notes.iter().peekable();
+            let mut source = raw.char_indices().filter(|(byte, _)| {
+                while notes.peek().is_some_and(|note| note.end <= *byte) {
+                    notes.next();
+                }
+                !notes.peek().is_some_and(|note| note.contains(byte))
+            });
+            let positions: Vec<_> = line.chars().map(|ch| {
+                let (byte, _) = source.find(|(_, candidate)| *candidate == ch)
+                    .expect("note stripping only removes characters");
+                start + byte..start + byte + ch.len_utf8()
+            }).collect();
             let level = t.bytes().take_while(|&b| b == b'#').count();
             if (1..=3).contains(&level) && t.as_bytes().get(level) == Some(&b' ') {
-                let job = self.simple(t[level + 1..].trim(), self.size * 1.1, true, INK, 0.0);
-                self.push(job, false, lh, id).keep_with_next = true;
+                let heading = t[level + 1..].trim();
+                let untrimmed = &t[level + 1..];
+                let leading = line.len() - line.trim_start().len()
+                    + level + 1 + untrimmed.len() - untrimmed.trim_start().len();
+                let first_char = line[..leading].chars().count();
+                let (job, characters) = self.paragraph(
+                    heading, &positions[first_char..first_char + heading.chars().count()], false, false, true,
+                );
+                let block = self.push(job, false, lh, id);
+                block.keep_with_next = true;
+                block.source = Some(Arc::new(SourceText { section: node.id, characters }));
                 fresh = true;
                 space = lh * 0.3;
                 continue;
             }
             let indent = !fresh || self.style.first_line == FirstLine::Indent;
             let caps = fresh && self.style.first_line == FirstLine::FlushCaps;
-            let job = self.paragraph(line.trim_end(), indent, caps, self.style.justify);
-            self.push(job, false, space, id);
+            let (job, characters) = self.paragraph(line, &positions, indent, caps, false);
+            self.push(job, false, space, id).source = Some(Arc::new(SourceText { section: node.id, characters }));
             fresh = false;
             space = 0.0;
         }
@@ -406,7 +459,7 @@ fn title_page(b: &Builder, book: &Book) -> Page {
     let mut put = |job: LayoutJob, y: f32| {
         let g = b.galley(job, true);
         let height = g.rect.height();
-        frags.push(Frag { galley: g, centered: true, y, from: 0.0, height });
+        frags.push(Frag { source: None, galley: g, centered: true, y, from: 0.0, height });
         height
     };
     let mut y = b.height * 0.22;
@@ -422,7 +475,7 @@ fn title_page(b: &Builder, book: &Book) -> Page {
         let job = b.simple(book.front.publisher.trim(), b.size * 0.8, false, FAINT, 1.0);
         let g = b.galley(job, true);
         let h = g.rect.height();
-        frags.push(Frag { galley: g, centered: true, y: b.height - h, from: 0.0, height: h });
+        frags.push(Frag { source: None, galley: g, centered: true, y: b.height - h, from: 0.0, height: h });
     }
     Page { kind: PageKind::Title, frags, section: None, opens: false }
 }
@@ -434,7 +487,7 @@ fn copyright_page(b: &Builder, book: &Book) -> Page {
     let h = g.rect.height().min(b.height);
     // Sits at the foot of the page, as in most printed books.
     let y = (b.height - h).max(0.0);
-    Page { kind: PageKind::Copyright, frags: vec![Frag { galley: g, centered: false, y, from: 0.0, height: h }], section: None, opens: false }
+    Page { kind: PageKind::Copyright, frags: vec![Frag { source: None, galley: g, centered: false, y, from: 0.0, height: h }], section: None, opens: false }
 }
 
 /// Flow blocks onto pages, splitting paragraphs between rows. Avoids a lone
@@ -499,6 +552,7 @@ fn place(blocks: &[Block], height: f32, line_height: f32) -> Vec<Page> {
                 page.section = b.section;
             }
             page.frags.push(Frag {
+                source: b.source.clone(),
                 galley: b.galley.clone(),
                 centered: b.centered,
                 y,
@@ -525,10 +579,8 @@ pub fn paint_page(painter: &egui::Painter, rect: Rect, layout: &Layout, page: &P
         return;
     }
     let origin = rect.min + layout.margin;
-    let width = layout.text_width();
     for f in &page.frags {
-        let x = if f.centered { width / 2.0 } else { 0.0 };
-        let pos = pos2(origin.x + x, origin.y + f.y - f.from);
+        let pos = f.origin(rect, layout);
         let clip = Rect::from_min_size(pos2(rect.left(), origin.y + f.y - 1.0), vec2(rect.width(), f.height + 2.0));
         painter.with_clip_rect(clip.intersect(painter.clip_rect())).galley(pos, f.galley.clone(), INK);
     }
