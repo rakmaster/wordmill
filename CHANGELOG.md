@@ -12,6 +12,8 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-09
+
 ### Changed
 
 - Bold, Italic, and Underline distinguish mixed selections from fully formatted text. Bulleted and numbered lists are inset from the margin, and wrapped lines align beneath the item text.
@@ -488,7 +490,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/rakmaster/wordmill/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/rakmaster/wordmill/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/rakmaster/wordmill/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/rakmaster/wordmill/compare/v0.9.0...v0.9.1
