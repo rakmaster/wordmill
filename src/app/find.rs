@@ -14,8 +14,8 @@ impl App {
     }
 
     pub(super) fn go_audio(&mut self, page: AudioPage) {
-        self.tab = Tab::Edit;
-        self.side = Side::Audio;
+        self.tab = Tab::Audio;
+        self.side = Side::Text;
         self.audio_page = page;
     }
 
@@ -46,7 +46,7 @@ impl App {
         let mut replace_one = false;
         let mut replace_all = false;
         let mut close = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Find:");
             let r = ui.add(egui::TextEdit::singleline(&mut self.find.query.needle).desired_width(220.0));
             if self.find.focus {
@@ -83,7 +83,7 @@ impl App {
             }
         });
         if self.find.replace {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label("With:");
                 ui.add(egui::TextEdit::singleline(&mut self.find.with).desired_width(220.0));
                 replace_one = ui.button("Replace").clicked();
@@ -125,5 +125,54 @@ impl App {
             self.find.status = format!("Replaced {n}");
             self.find.current = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replace_all_is_reachable_with_both_edit_columns_open() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, None);
+        app.book.roots[0].body = "The harbour opened into another harbour.".into();
+        app.find.open = true;
+        app.find.focus = true;
+        app.find.replace = true;
+        app.find.query.needle = "harbour".into();
+        app.find.with = "harbor".into();
+
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 760.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                app.workspace_navigation(ui);
+                app.edit_tab(ui, None);
+            });
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let _ = frame(&mut app, vec![]);
+        let update = frame(&mut app, vec![]);
+        let bounds = update.nodes.iter().find_map(|(_, node)| {
+            (node.label() == Some("Replace all")).then(|| node.bounds()).flatten()
+        }).expect("Replace all fits in the editor with both columns open");
+        let pos = egui::pos2(((bounds.x0 + bounds.x1) * 0.5) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
+        let click = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = frame(&mut app, vec![egui::Event::PointerMoved(pos), click(true)]);
+        let _ = frame(&mut app, vec![click(false)]);
+        assert_eq!(app.book.roots[0].body, "The harbor opened into another harbor.");
+        assert_eq!(app.find.status, "Replaced 2");
     }
 }

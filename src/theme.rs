@@ -3,8 +3,7 @@
 //! uses Wordmill's own colours, the ones on wordmill.app: warm paper panels,
 //! ink text and a rust accent in light mode, and warm charcoal in dark mode.
 //! The page you write on is white in light mode. The manuscript text keeps its
-//! own serif fonts. Buttons are a light, see-through amber, like a sticky
-//! note held up to the light.
+//! own serif fonts. Controls use warm translucent faces and soft edges.
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle, Theme, Vec2,
@@ -26,7 +25,7 @@ struct Palette {
     control_active: Color32,
     separator: Color32,
     control_border: Color32,
-    /// Button face at rest, hover and pressed: amber.
+    /// Button face at rest, hover and pressed.
     button: Color32,
     button_hover: Color32,
     button_active: Color32,
@@ -50,10 +49,10 @@ const LIGHT: Palette = Palette {
     control_hover: rgb(0xF0E8D8),
     control_active: rgb(0xE9DFCB),
     separator: rgb(0xDDD2BE),
-    button: rgb(0xF7EBC6),
-    button_hover: rgb(0xF3E2B0),
-    button_active: rgb(0xEDD79A),
-    control_border: rgb(0xCDBFA8),
+    button: rgb(0xFFFDF7),
+    button_hover: rgb(0xFFFCF5),
+    button_active: rgb(0xECD8C8),
+    control_border: rgb(0xD9CDBB),
     label: rgb(0x2B2622),
     secondary_label: rgb(0x6E645A),
     accent: rgb(0xA3462A),
@@ -70,10 +69,10 @@ const DARK: Palette = Palette {
     control_hover: rgb(0x463F39),
     control_active: rgb(0x564D46),
     separator: rgb(0x3D3631),
-    button: rgb(0x4A3F24),
-    button_hover: rgb(0x56492A),
-    button_active: rgb(0x635432),
-    control_border: rgb(0x5A514A),
+    button: rgb(0x534941),
+    button_hover: rgb(0x5E5147),
+    button_active: rgb(0x614537),
+    control_border: rgb(0x65564B),
     label: rgb(0xF4EEE2),
     secondary_label: rgb(0xA89D90),
     accent: rgb(0xD9714F),
@@ -89,7 +88,7 @@ fn widget(fill: Color32, button: Color32, border: Color32, fg: Color32) -> Widge
         bg_fill: fill,
         weak_bg_fill: button,
         bg_stroke: Stroke::new(1.0, border),
-        corner_radius: CornerRadius::same(RADIUS),
+        corner_radius: CornerRadius::same(12),
         fg_stroke: Stroke::new(1.0, fg),
         expansion: 0.0,
     }
@@ -136,7 +135,7 @@ fn visuals(p: &Palette) -> egui::Visuals {
             fg_stroke: Stroke::new(1.0, p.label),
             expansion: 0.0,
         },
-        inactive: widget(p.control, p.button, p.control_border, p.label),
+        inactive: widget(p.control, p.button.gamma_multiply(0.88), p.control_border, p.label),
         hovered: widget(p.control_hover, p.button_hover, p.control_border, p.label),
         active: widget(p.control_active, p.button_active, p.accent, p.label),
         // Also the title bar of windows, which stays neutral.
@@ -161,6 +160,40 @@ fn style(s: &mut egui::Style) {
         (TextStyle::Monospace, FontId::new(12.0, FontFamily::Monospace)),
     ]
     .into();
+}
+
+/// Frosted controls with a selected face for switching between related views.
+pub fn glass_button(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
+    let background = ui.painter().add(egui::Shape::Noop);
+    let font = TextStyle::Button.resolve(ui.style());
+    let text_width = ui.painter().layout_no_wrap(label.to_owned(), font, ui.visuals().text_color()).size().x;
+    let response = ui.add(egui::Button::new(label).selected(selected).frame(false)
+        .min_size(Vec2::new(text_width + 24.0, 28.0)));
+    let visuals = ui.visuals();
+    let state = ui.style().interact(&response);
+    let accent = visuals.selection.stroke.color;
+    let fill = if selected && !response.is_pointer_button_down_on() {
+        if visuals.dark_mode { rgb(0x614537) } else { rgb(0xECD8C8) }
+    } else {
+        state.weak_bg_fill
+    };
+    let edge = if response.has_focus() { accent } else { state.bg_stroke.color };
+    ui.painter().set(background, glass_face(response.rect, fill, edge, visuals.dark_mode));
+    response
+}
+
+pub fn glass_face(rect: egui::Rect, fill: Color32, edge: Color32, dark: bool) -> egui::Shape {
+    let radius = CornerRadius::same(12);
+    let highlight = Color32::from_white_alpha(if dark { 35 } else { 200 });
+    egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(rect.translate(Vec2::new(0.0, 1.0)), radius, Color32::from_black_alpha(18)),
+        egui::Shape::rect_filled(rect, radius, fill),
+        egui::Shape::rect_stroke(rect, radius, Stroke::new(1.0, edge), egui::StrokeKind::Inside),
+        egui::Shape::line_segment(
+            [egui::pos2(rect.left() + 10.0, rect.top() + 2.0), egui::pos2(rect.right() - 10.0, rect.top() + 2.0)],
+            Stroke::new(1.0, highlight),
+        ),
+    ])
 }
 
 /// Install the Apple-style visuals for both appearances.

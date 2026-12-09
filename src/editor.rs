@@ -770,6 +770,7 @@ pub fn body_editor(
     format_next_input(ui, id);
     let out = egui::TextEdit::multiline(&mut buffer)
         .id(id)
+        .frame(egui::Frame::NONE)
         .font(serif(false, look.size))
         .desired_width(width)
         .desired_rows(min_rows)

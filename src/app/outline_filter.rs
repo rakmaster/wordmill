@@ -1,9 +1,9 @@
-//! The outline filter: **Show:** at the top of the outline narrows it to
-//! sections with one status, point-of-view character, label or plotline.
+//! Filter sections by status, point-of-view character, label or plotline.
 
 use super::*;
+use crate::icons::Icon;
 use crate::model::{Node, Status};
-use status::{color, dot_label};
+use status::dot_label;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum Filter {
@@ -31,18 +31,6 @@ impl Filter {
     }
 }
 
-/// The button shows a character by first name, cut short if need be, so
-/// it keeps its size. The menu lists full names.
-fn short(name: &str) -> String {
-    const MAX: usize = 10;
-    let first = name.split_whitespace().next().unwrap_or(name);
-    if first.chars().count() <= MAX {
-        first.to_string()
-    } else {
-        format!("{}\u{2026}", first.chars().take(MAX - 1).collect::<String>())
-    }
-}
-
 impl App {
     /// How many sections match the filter, out of how many.
     pub(super) fn match_count(&self) -> (usize, usize) {
@@ -60,32 +48,29 @@ impl App {
         out
     }
 
-    /// "3 of 9 sections match", shown while a filter is on.
+    /// Show the active filter and its count below the outline toolbar.
     pub(super) fn match_note(&self, ui: &mut egui::Ui) {
-        if self.outline_filter.is_all() {
+        let filter = &self.outline_filter;
+        if filter.is_all() {
             return;
         }
         let (n, total) = self.match_count();
-        ui.weak(format!("{n} of {total} sections match"));
+        let name = self.filter_name(filter);
+        let summary = format!("Showing {name} — {n} of {total} sections match");
+        ui.add(egui::Label::new(egui::RichText::new(&summary).small().weak()).truncate())
+            .on_hover_text(summary);
     }
 
-    fn filter_name(&self, f: &Filter, full: bool) -> String {
+    fn filter_name(&self, f: &Filter) -> String {
         match f {
             Filter::All => "All".into(),
             Filter::Status(Some(s)) => s.label().into(),
-            Filter::Label(l) if full => l.clone(),
-            Filter::Label(l) => short(l),
+            Filter::Label(label) => label.clone(),
             Filter::Status(None) => "No status".into(),
             Filter::Pov(None) => "No POV".into(),
-            Filter::Plotline(id) => {
-                let name = self.book.plotlines.iter().find(|p| p.id == *id).map_or("Plotline", |p| p.name.as_str());
-                if full { name.to_string() } else { short(name) }
-            }
-            Filter::Pov(p) => match self.book.pov_name(*p) {
-                Some(n) if full => n.to_string(),
-                Some(n) => short(n),
-                None => "POV".into(),
-            },
+            Filter::Plotline(id) => self.book.plotlines.iter().find(|p| p.id == *id)
+                .map_or("Plotline", |p| p.name.as_str()).to_owned(),
+            Filter::Pov(id) => self.book.pov_name(*id).unwrap_or("POV").to_owned(),
         }
     }
 
@@ -93,16 +78,13 @@ impl App {
     /// when one is picked.
     pub(super) fn outline_filter_ui(&self, ui: &mut egui::Ui) -> Option<Filter> {
         let f = &self.outline_filter;
-        let mut text = egui::RichText::new(format!("Show: {}", self.filter_name(f, false)));
-        if let Filter::Status(Some(s)) = f {
-            text = text.color(color(*s));
-        }
-        let statuses = self.book.status_counts();
-        let povs = self.book.pov_counts();
+        let active = (!f.is_all()).then(|| ui.visuals().selection.stroke.color);
         let mut chosen = None;
-        ui.menu_button(text, |ui| {
+        header::icon_menu(ui, Icon::Filter, active, "Filter sections", |ui| {
+            let statuses = self.book.status_counts();
+            let povs = self.book.pov_counts();
             let mut pick = |ui: &mut egui::Ui, choice: Filter, dot: Option<Status>, n: Option<usize>| {
-                let name = self.filter_name(&choice, true);
+                let name = self.filter_name(&choice);
                 let label = n.map_or(name.clone(), |n| format!("{name} ({n})"));
                 if dot_label(ui, *f == choice, dot, &label).clicked() {
                     chosen = Some(choice);
@@ -141,9 +123,7 @@ impl App {
                     pick(ui, Filter::Plotline(p.id), None, Some(counts.get(&p.id).copied().unwrap_or(0)));
                 }
             }
-        })
-        .response
-        .on_hover_text("Show only sections with a given status, point of view, label or plotline");
+        });
         chosen
     }
 }
@@ -176,16 +156,4 @@ pub(super) fn pov_menu(ui: &mut egui::Ui, choices: &[(NodeId, String)], current:
         ui.close();
     }
     picked
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn long_names_are_shortened() {
-        assert_eq!(short("Sancho Panza"), "Sancho");
-        assert_eq!(short("Rocinante"), "Rocinante");
-        assert_eq!(short("Maximilianus the Great"), "Maximilia\u{2026}");
-    }
 }
