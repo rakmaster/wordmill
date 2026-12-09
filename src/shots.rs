@@ -21,6 +21,7 @@ pub enum Shot {
     Background,
     Spellcheck,
     Audio,
+    AudioSetup,
     History,
     Settings,
     Focus,
@@ -30,13 +31,14 @@ pub enum Shot {
 }
 
 impl Shot {
-    pub const ALL: [Shot; 13] = [
+    pub const ALL: [Shot; 14] = [
         Shot::Edit,
         Shot::Format,
         Shot::FrontMatter,
         Shot::Characters,
         Shot::Background,
         Shot::Spellcheck,
+        Shot::AudioSetup,
         Shot::Audio,
         Shot::History,
         Shot::Settings,
@@ -55,6 +57,7 @@ impl Shot {
             Shot::Background => "background",
             Shot::Spellcheck => "spellcheck",
             Shot::Audio => "audio",
+            Shot::AudioSetup => "audio-setup",
             Shot::History => "history",
             Shot::Settings => "settings",
             Shot::Focus => "focus",

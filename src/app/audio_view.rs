@@ -310,10 +310,11 @@ impl App {
             (None, true) => "Not set".to_string(),
             (None, false) => format!("ID {}", voice_id.trim()),
         };
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            let width = (ui.available_width() - 46.0).clamp(85.0, 240.0);
             egui::ComboBox::from_id_salt(("voice_picker", salt))
                 .selected_text(shown)
-                .width(240.0)
+                .width(width)
                 .height(360.0)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show_ui(ui, |ui| {
@@ -362,14 +363,121 @@ impl App {
             {
                 preview = Some(voice_id.clone());
             }
-            if let Some(v) = current {
-                ui.weak(v.summary());
-            }
         });
+        if let Some(voice) = current {
+            ui.weak(voice.summary());
+        }
         (changed, preview)
     }
 
-    pub(super) fn audio_setup_ui(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn audio_workspace(&mut self, ui: &mut egui::Ui) {
+        let mut page = self.audio_page;
+        egui::Panel::top("audio_pages")
+            .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(16, 7)))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for (destination, label) in [(AudioPage::Setup, "Setup"), (AudioPage::Review, "Review and Generate")] {
+                        if crate::theme::glass_button(ui, label, page == destination).clicked() {
+                            page = destination;
+                        }
+                    }
+                    if ui.button("Help").clicked() {
+                        self.audio_help_open = true;
+                    }
+                });
+            });
+        self.audio_page = page;
+        let index = usize::from(page == AudioPage::Review);
+        let (left_title, right_title) = match page {
+            AudioPage::Setup => ("Characters", "Voice settings"),
+            AudioPage::Review => ("Sections", "Section audio"),
+        };
+        if self.audio_sidebar_open[index] {
+            egui::Panel::left(("audio_sidebar", index)).default_size(212.0).min_size(200.0)
+                .frame(Self::workspace_column(ui)).show(ui, |ui| {
+                    self.audio_sidebar_open[index] = !Self::format_panel_header(ui, left_title, "‹", &format!("Hide {left_title}"));
+                    ui.separator();
+                    match page {
+                        AudioPage::Setup => {
+                            let before = self.selected_char;
+                            self.character_list_ui(ui);
+                            if before != self.selected_char {
+                                self.audio_setup_jump = self.selected_char;
+                            }
+                        }
+                        AudioPage::Review => {
+                            let actions = self.outline_ui(ui, false);
+                            self.apply_outline_actions(ui.ctx(), actions);
+                        }
+                    }
+                });
+        } else {
+            self.audio_sidebar_open[index] = Self::collapsed_column(
+                ui, egui::Panel::left(("audio_sidebar_closed", index)), "›", &format!("Show {left_title}"),
+            );
+        }
+        if self.audio_inspector_open[index] {
+            egui::Panel::right(("audio_inspector", index)).exact_size(271.0).resizable(false)
+                .frame(Self::workspace_column(ui)).show(ui, |ui| {
+                    self.audio_inspector_open[index] = !Self::format_panel_header(ui, right_title, "›", &format!("Hide {right_title}"));
+                    ui.separator();
+                    egui::ScrollArea::vertical().id_salt(("audio_controls", index)).show(ui, |ui| {
+                        match page {
+                            AudioPage::Setup => self.audio_voice_settings(ui),
+                            AudioPage::Review => self.audio_review_controls(ui),
+                        }
+                    });
+                });
+        } else {
+            self.audio_inspector_open[index] = Self::collapsed_column(
+                ui, egui::Panel::right(("audio_inspector_closed", index)), "‹", &format!("Show {right_title}"),
+            );
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(22, 12)))
+            .show(ui, |ui| {
+                ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
+                match page {
+                    AudioPage::Setup => self.audio_setup_ui(ui),
+                    AudioPage::Review => self.audio_ui(ui),
+                }
+            });
+    }
+
+    fn audio_voice_settings(&mut self, ui: &mut egui::Ui) {
+        let audio = &mut self.book.audio;
+        ui.label("Model");
+        self.dirty |= ui.text_edit_singleline(&mut audio.model_id).changed();
+        ui.label("Stability");
+        egui::ComboBox::from_id_salt("audio_stability").selected_text(audio.stability.label()).show_ui(ui, |ui| {
+            for choice in Stability::ALL {
+                self.dirty |= ui.selectable_value(&mut audio.stability, choice, choice.label()).on_hover_text(choice.help()).changed();
+            }
+        });
+        ui.weak(audio.stability.help());
+        if audio.stability == Stability::Robust && audio.mode == VoiceMode::Narrator {
+            ui.colored_label(ui.visuals().warn_fg_color,
+                "One-narrator mode follows voice directions better with Natural or Creative stability.");
+        }
+
+        if let Some(id) = self.selected_char
+            && let Some(character) = self.book.find_character_mut(id)
+        {
+            ui.separator();
+            ui.heading(&character.name);
+            ui.label("Voice");
+            let (changed, preview) = Self::voice_picker(ui, ("cast_inspector", id), &mut character.voice_id,
+                &self.voices, &mut self.voice_filter, self.playing.as_deref());
+            self.dirty |= changed;
+            ui.label("Voice direction");
+            self.dirty |= ui.text_edit_singleline(&mut character.voice_direction).changed();
+            if let Some(voice) = preview {
+                self.toggle_preview(&voice);
+            }
+        }
+    }
+
+    fn audio_setup_ui(&mut self, ui: &mut egui::Ui) {
         if self.audio_service_on && !self.voices_tried && self.voices.is_empty() && !self.api_key.trim().is_empty() {
             self.load_voices();
         }
@@ -384,57 +492,42 @@ impl App {
             ui.add_space(4.0);
         };
 
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.set_max_width(ui.available_width().min(820.0));
+        let width = ui.available_width().min(820.0);
+        egui::ScrollArea::vertical().auto_shrink(false).max_width(width).show(ui, |ui| {
+            ui.set_max_width(width);
 
-            ui.add_space(6.0);
+
+            Self::story_heading(ui, "Audio setup");
             ui.horizontal_wrapped(|ui| {
                 self.connection_status(ui, true);
                 if ui.button("Audio service\u{2026}").on_hover_text("ElevenLabs account and API key, in Settings").clicked() {
                     self.open_settings(crate::settings::Topic::AudioService);
-                }
-                if ui.button("? Help").on_hover_text("Step-by-step guide to producing the audiobook").clicked() {
-                    self.audio_help_open = true;
                 }
             });
 
             section(ui, "Narration");
             let a = &mut self.book.audio;
             let before = a.clone();
-            ui.horizontal(|ui| {
-                ui.label("Narrator voice");
-                let (c, p) = Self::voice_picker(
-                    ui,
-                    "narrator",
-                    &mut a.narrator_voice_id,
-                    &self.voices,
-                    &mut self.voice_filter,
-                    playing.as_deref(),
-                );
-                dirty |= c;
-                preview = preview.take().or(p);
+            Self::story_sheet(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Narrator voice");
+                    let (c, p) = Self::voice_picker(
+                        ui,
+                        "narrator",
+                        &mut a.narrator_voice_id,
+                        &self.voices,
+                        &mut self.voice_filter,
+                        playing.as_deref(),
+                    );
+                    dirty |= c;
+                    preview = preview.take().or(p);
+                });
+                ui.radio_value(&mut a.mode, VoiceMode::Narrator, "One narrator performs every character")
+                    .on_hover_text("Each character's voice direction is sent as an audio tag, e.g. [gravelly, low].");
+                ui.radio_value(&mut a.mode, VoiceMode::Cast, "Full cast: characters with a voice speak in it")
+                    .on_hover_text("Characters without a voice are performed by the narrator.");
             });
-            ui.horizontal(|ui| {
-                ui.label("Model");
-                ui.add(egui::TextEdit::singleline(&mut a.model_id).desired_width(140.0));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Stability");
-                for s in Stability::ALL {
-                    ui.selectable_value(&mut a.stability, s, s.label()).on_hover_text(s.help());
-                }
-            });
-            ui.weak(a.stability.help());
-            if a.stability == Stability::Robust && a.mode == VoiceMode::Narrator {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "One-narrator mode relies on voice directions; Natural or Creative will follow them better.",
-                );
-            }
-            ui.radio_value(&mut a.mode, VoiceMode::Narrator, "One narrator performs every character")
-                .on_hover_text("Each character's voice direction is sent as an audio tag, e.g. [gravelly, low].");
-            ui.radio_value(&mut a.mode, VoiceMode::Cast, "Full cast: characters with a voice speak in it")
-                .on_hover_text("Characters without a voice are performed by the narrator.");
             dirty |= *a != before;
             let cast_mode = a.mode == VoiceMode::Cast;
 
@@ -445,31 +538,29 @@ impl App {
             );
             let rules = &mut self.book.audio.rules;
             let mut remove: Option<usize> = None;
-            if !rules.is_empty() {
-                egui::Grid::new("audio_rules").num_columns(5).spacing([8.0, 4.0]).show(ui, |ui| {
-                    ui.label(egui::RichText::new("Find").weak().small());
-                    ui.label(egui::RichText::new("Say as").weak().small());
-                    ui.label("");
-                    ui.label("");
-                    ui.label("");
-                    ui.end_row();
-                    for (i, r) in rules.iter_mut().enumerate() {
-                        dirty |= ui
-                            .add(egui::TextEdit::singleline(&mut r.find).hint_text("Siobhan").desired_width(180.0))
-                            .changed();
-                        dirty |= ui
-                            .add(egui::TextEdit::singleline(&mut r.say).hint_text("shi-VAWN").desired_width(220.0))
-                            .changed();
-                        dirty |= ui
-                            .checkbox(&mut r.whole_word, "Whole word")
-                            .on_hover_text("Only match the whole word, not inside longer words")
-                            .changed();
-                        dirty |= ui.checkbox(&mut r.case_sensitive, "Match case").changed();
-                        if ui.small_button("\u{2716}").on_hover_text("Remove this rule").clicked() {
-                            remove = Some(i);
-                        }
-                        ui.end_row();
-                    }
+            for (i, rule) in rules.iter_mut().enumerate() {
+                ui.push_id(i, |ui| {
+                    Self::story_sheet(ui).show(ui, |ui| {
+                        let width = ((ui.available_width() - 12.0) / 2.0).clamp(80.0, 240.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (label, value, hint) in [
+                                ("Find", &mut rule.find, "Siobhan"),
+                                ("Say as", &mut rule.say, "shi-VAWN"),
+                            ] {
+                                ui.vertical(|ui| {
+                                    ui.label(label);
+                                    dirty |= ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(width)).changed();
+                                });
+                            }
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            dirty |= ui.checkbox(&mut rule.whole_word, "Whole word").changed();
+                            dirty |= ui.checkbox(&mut rule.case_sensitive, "Match case").changed();
+                            if ui.small_button("Remove rule").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                    });
                 });
             }
             if let Some(i) = remove {
@@ -1046,42 +1137,19 @@ impl App {
         };
     }
 
-    pub(super) fn audio_ui(&mut self, ui: &mut egui::Ui) {
-        use audio::{Confidence, Line};
-        self.refresh_audio_cache();
-        let (stats, flagged) = match &self.audio_cache {
-            Some((_, s, f)) => (s.clone(), f.clone()),
-            None => return,
-        };
-
-        // Mode summary, setup link and export.
+    fn audio_review_controls(&mut self, ui: &mut egui::Ui) {
+        if let Some(sel) = self.selected
+            && let Some(sec) = audio::section(&self.book, sel)
+        {
+            self.audio_section_controls(ui, sel, &sec);
+        }
+        ui.separator();
+        ui.heading("Whole book");
         let mut export = false;
         let mut gen_all = false;
         let mut stop_all = false;
-        let mut setup = false;
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            let mode = match self.book.audio.mode {
-                VoiceMode::Narrator => "One narrator",
-                VoiceMode::Cast => "Full cast",
-            };
-            let narrator = self
-                .voices
-                .iter()
-                .find(|v| v.voice_id == self.book.audio.narrator_voice_id)
-                .map(|v| v.name.clone())
-                .or_else(|| {
-                    let id = self.book.audio.narrator_voice_id.trim();
-                    (!id.is_empty()).then(|| format!("ID {id}"))
-                })
-                .unwrap_or_else(|| "not set".into());
-            ui.label(format!("{mode} \u{b7} narrator: {narrator}"));
-            if ui.button("Audio Setup\u{2026}").on_hover_text("Voices, API key and narration mode").clicked() {
-                setup = true;
-            }
-            if ui.button("? Help").on_hover_text("Step-by-step guide to producing the audiobook").clicked() {
-                self.audio_help_open = true;
-            }
             if self.gen_active.is_some() || !self.gen_queue.is_empty() {
                 let left = self.gen_queue.len() + usize::from(self.gen_active.is_some());
                 ui.spinner();
@@ -1104,11 +1172,11 @@ impl App {
                 export = true;
             }
         });
-        if setup {
-            self.go_audio(AudioPage::Setup);
-        }
         if stop_all {
             self.cancel_generation();
+        }
+        if export {
+            self.export_audio();
         }
         if gen_all {
             let ids: Vec<NodeId> = self
@@ -1120,6 +1188,117 @@ impl App {
                 .collect();
             self.request_generate(ids);
         }
+    }
+
+    fn audio_section_controls(&mut self, ui: &mut egui::Ui, sel: NodeId, sec: &audio::Section) {
+        let warn = ui.visuals().warn_fg_color;
+        let state = self.section_state(sel);
+        let chars = audio::char_count(&audio::requests(&self.book, sec));
+        let playing_this = self.playing.as_deref() == Some(format!("section:{sel}").as_str());
+        #[derive(Clone)]
+        enum Act {
+            Generate,
+            Play(PathBuf),
+            Reveal(PathBuf),
+            Cancel,
+        }
+        let mut act: Option<Act> = None;
+        let mut speech = self
+            .book
+            .find(sel)
+            .map(|n| n.audio_section.clone())
+            .unwrap_or_default();
+        if !sec.lines.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                let play_label = if playing_this { "\u{25A0} Stop" } else { "\u{25B6} Play" };
+                let gen_hover = format!("About {} characters (credits)", fmt_thousands(chars));
+                let err = |ui: &mut egui::Ui, e: &Option<String>| {
+                    if let Some(e) = e {
+                        ui.colored_label(ui.visuals().error_fg_color, format!("\u{2716} {e}"));
+                    }
+                };
+                match &state {
+                    GenState::None(e) => {
+                        let label = if e.is_some() { "Try again" } else { "Generate audio" };
+                        if ui.button(label).on_hover_text(gen_hover).clicked() {
+                            act = Some(Act::Generate);
+                        }
+                        err(ui, e);
+                    }
+                    GenState::Queued => {
+                        ui.weak("Queued for generation");
+                        if ui.small_button("Stop").clicked() {
+                            act = Some(Act::Cancel);
+                        }
+                    }
+                    GenState::Generating(done, total) => {
+                        ui.spinner();
+                        ui.label(format!("Generating part {} of {total}\u{2026}", (done + 1).min(*total)));
+                        if ui.small_button("Stop").clicked() {
+                            act = Some(Act::Cancel);
+                        }
+                    }
+                    GenState::Current(p) => {
+                        ui.colored_label(Color32::from_rgb(40, 160, 80), "\u{2714} Audio up to date");
+                        if ui.button(play_label).clicked() {
+                            act = Some(Act::Play(p.clone()));
+                        }
+                        if ui.button("Show in Finder").clicked() {
+                            act = Some(Act::Reveal(p.clone()));
+                        }
+                        if ui.small_button("Regenerate").on_hover_text(gen_hover).clicked() {
+                            act = Some(Act::Generate);
+                        }
+                    }
+                    GenState::Stale(p, e) => {
+                        ui.colored_label(warn, "Out of date: the text, voices or settings changed since.");
+                        if ui.button("Regenerate").on_hover_text(gen_hover).clicked() {
+                            act = Some(Act::Generate);
+                        }
+                        if ui.button(play_label).on_hover_text("Play the old audio").clicked() {
+                            act = Some(Act::Play(p.clone()));
+                        }
+                        err(ui, e);
+                    }
+                }
+            });
+        }
+        ui.add_space(8.0);
+        ui.heading("Spoken text");
+        for (label, value, hint) in [
+            ("Spoken title", &mut speech.title, sec.title.as_str()),
+            ("Lead-in", &mut speech.before, "Before the title"),
+            ("Lead-out", &mut speech.after, "After the last line"),
+        ] {
+            ui.label(label);
+            ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(f32::INFINITY));
+        }
+        ui.weak("The narrator reads these fields as written.");
+        if let Some(n) = self
+            .book
+            .find_mut(sel)
+            .filter(|n| n.audio_section != speech)
+        {
+            n.audio_section = speech;
+            self.dirty = true;
+        }
+        match act {
+            Some(Act::Generate) => self.request_generate(vec![sel]),
+            Some(Act::Play(p)) => self.toggle_section_audio(sel, &p),
+            Some(Act::Reveal(p)) => Self::reveal(&p),
+            Some(Act::Cancel) => self.cancel_generation(),
+            None => {}
+        }
+
+    }
+
+    fn audio_ui(&mut self, ui: &mut egui::Ui) {
+        use audio::{Confidence, Line};
+        self.refresh_audio_cache();
+        let (stats, flagged) = match &self.audio_cache {
+            Some((_, s, f)) => (s.clone(), f.clone()),
+            None => return,
+        };
 
         // Review counter and navigation.
         let mut step: Option<isize> = None;
@@ -1160,10 +1339,6 @@ impl App {
 
         ui.separator();
 
-        if export {
-            self.export_audio();
-        }
-
         // Script of the selected section.
         let Some(sel) = self.selected else {
             ui.centered_and_justified(|ui| ui.weak("Select a section in the outline to review its audio script."));
@@ -1181,17 +1356,6 @@ impl App {
         let focus = self.audio_focus.clone();
         let mut scroll = std::mem::take(&mut self.audio_scroll);
         let mut set: Option<(String, Option<Speaker>)> = None;
-        let state = self.section_state(sel);
-        let chars = audio::char_count(&audio::requests(&self.book, &sec));
-        let playing_this = self.playing.as_deref() == Some(format!("section:{sel}").as_str());
-        #[derive(Clone)]
-        enum Act {
-            Generate,
-            Play(PathBuf),
-            Reveal(PathBuf),
-            Cancel,
-        }
-        let mut act: Option<Act> = None;
         enum EditAct {
             /// Open the editor for a paragraph with this draft.
             Start(String, String),
@@ -1203,100 +1367,16 @@ impl App {
         }
         let mut edit_act: Option<EditAct> = None;
         let mut editing = self.audio_edit.take();
-        let mut speech = self
-            .book
-            .find(sel)
-            .map(|n| n.audio_section.clone())
-            .unwrap_or_default();
         let accent = ui.visuals().hyperlink_color;
 
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(ui.available_width().min(860.0));
-            ui.heading(&sec.title);
-            if !sec.lines.is_empty() {
-                ui.horizontal_wrapped(|ui| {
-                    let play_label = if playing_this { "\u{25A0} Stop" } else { "\u{25B6} Play" };
-                    let gen_hover = format!("About {} characters (credits)", fmt_thousands(chars));
-                    let err = |ui: &mut egui::Ui, e: &Option<String>| {
-                        if let Some(e) = e {
-                            ui.colored_label(ui.visuals().error_fg_color, format!("\u{2716} {e}"));
-                        }
-                    };
-                    match &state {
-                        GenState::None(e) => {
-                            let label = if e.is_some() { "Try again" } else { "Generate audio" };
-                            if ui.button(label).on_hover_text(gen_hover).clicked() {
-                                act = Some(Act::Generate);
-                            }
-                            err(ui, e);
-                        }
-                        GenState::Queued => {
-                            ui.weak("Queued for generation");
-                            if ui.small_button("Stop").clicked() {
-                                act = Some(Act::Cancel);
-                            }
-                        }
-                        GenState::Generating(done, total) => {
-                            ui.spinner();
-                            ui.label(format!("Generating part {} of {total}\u{2026}", (done + 1).min(*total)));
-                            if ui.small_button("Stop").clicked() {
-                                act = Some(Act::Cancel);
-                            }
-                        }
-                        GenState::Current(p) => {
-                            ui.colored_label(Color32::from_rgb(40, 160, 80), "\u{2714} Audio up to date");
-                            if ui.button(play_label).clicked() {
-                                act = Some(Act::Play(p.clone()));
-                            }
-                            if ui.button("Show in Finder").clicked() {
-                                act = Some(Act::Reveal(p.clone()));
-                            }
-                            if ui.small_button("Regenerate").on_hover_text(gen_hover).clicked() {
-                                act = Some(Act::Generate);
-                            }
-                        }
-                        GenState::Stale(p, e) => {
-                            ui.colored_label(warn, "Out of date: the text, voices or settings changed since.");
-                            if ui.button("Regenerate").on_hover_text(gen_hover).clicked() {
-                                act = Some(Act::Generate);
-                            }
-                            if ui.button(play_label).on_hover_text("Play the old audio").clicked() {
-                                act = Some(Act::Play(p.clone()));
-                            }
-                            err(ui, e);
-                        }
-                    }
-                });
-            }
-            ui.add_space(6.0);
-            // Section audio: spoken title, lead-in and lead-out.
-            let custom = !speech.is_empty();
-            egui::CollapsingHeader::new(if custom { "Section audio (customised)" } else { "Section audio" })
-                .id_salt(("section_audio", sel))
-                .default_open(custom)
-                .show(ui, |ui| {
-                    egui::Grid::new(("section_audio_grid", sel)).num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                        let w = ui.available_width().max(200.0);
-                        ui.label("Spoken title");
-                        ui.add(egui::TextEdit::singleline(&mut speech.title).hint_text(&sec.title).desired_width(w));
-                        ui.end_row();
-                        ui.label("Before");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut speech.before)
-                                .hint_text("Said before the title, e.g. [long pause]")
-                                .desired_width(w),
-                        );
-                        ui.end_row();
-                        ui.label("After");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut speech.after)
-                                .hint_text("Said after the last line, e.g. [pause]")
-                                .desired_width(w),
-                        );
-                        ui.end_row();
-                    });
-                    ui.weak("Read by the narrator exactly as typed; pronunciation rules don't apply here.");
-                });
+            Self::story_heading(ui, &sec.title);
+            let mode = if self.book.audio.mode == VoiceMode::Cast { "Full cast" } else { "One narrator" };
+            let id = self.book.audio.narrator_voice_id.trim();
+            let narrator = self.voices.iter().find(|voice| voice.voice_id == id)
+                .map_or(if id.is_empty() { "not set" } else { id }, |voice| voice.name.as_str());
+            ui.weak(format!("{mode} · narrator: {narrator}"));
             ui.add_space(6.0);
             if sec.lines.is_empty() {
                 ui.weak("This section has no text yet.");
@@ -1329,12 +1409,12 @@ impl App {
                 } else if stale || dialogue.is_some_and(|(_, c)| c.flagged()) {
                     flag_fill
                 } else {
-                    Color32::TRANSPARENT
+                    ui.visuals().extreme_bg_color
                 };
                 let resp = egui::Frame::new()
                     .fill(fill)
-                    .corner_radius(4.0)
-                    .inner_margin(6.0)
+                    .corner_radius(8.0)
+                    .inner_margin(12.0)
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         if let Some((speaker, confidence)) = dialogue {
@@ -1475,19 +1555,11 @@ impl App {
                                 Line::Heading(_) => {}
                             }
                         }
+                        if edit.is_none() && !editing_here && ui.small_button("Edit for audio").clicked() {
+                            edit_act = Some(EditAct::Start(paragraph.to_string(), audio::plain(paragraph)));
+                        }
                     })
                     .response;
-                if edit.is_none() && !editing_here && ui.rect_contains_pointer(resp.rect) {
-                    let size = egui::vec2(104.0, 18.0);
-                    let at = egui::pos2(resp.rect.right() - size.x - 4.0, resp.rect.top() + 3.0);
-                    if ui
-                        .put(egui::Rect::from_min_size(at, size), egui::Button::new("Edit for audio").small())
-                        .on_hover_text("Write how this paragraph should be performed. Only the audiobook uses it.")
-                        .clicked()
-                    {
-                        edit_act = Some(EditAct::Start(paragraph.to_string(), audio::plain(paragraph)));
-                    }
-                }
                 if focused && scroll {
                     resp.scroll_to_me(Some(Align::Center));
                     scroll = false;
@@ -1512,14 +1584,6 @@ impl App {
         });
 
         self.audio_edit = editing;
-        if let Some(n) = self
-            .book
-            .find_mut(sel)
-            .filter(|n| n.audio_section != speech)
-        {
-            n.audio_section = speech;
-            self.dirty = true;
-        }
         match edit_act {
             Some(EditAct::Start(key, draft)) => {
                 self.audio_edit = Some((sel, key.clone(), draft));
@@ -1543,13 +1607,6 @@ impl App {
             None => {}
         }
 
-        match act {
-            Some(Act::Generate) => self.request_generate(vec![sel]),
-            Some(Act::Play(p)) => self.toggle_section_audio(sel, &p),
-            Some(Act::Reveal(p)) => Self::reveal(&p),
-            Some(Act::Cancel) => self.cancel_generation(),
-            None => {}
-        }
         if let Some((para, sp)) = set {
             // Keep Next/Previous in place when a flagged paragraph is fixed.
             if let (Some(k), Some(i)) = (flagged.iter().position(|(id, p)| *id == sel && *p == para), self.audio_flag)
@@ -1569,5 +1626,69 @@ impl App {
             }
             self.audio_focus = Some(para);
         }
+
+    }
+}
+
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+
+    #[test]
+    fn review_generation_controls_quote_costs_without_sending_requests() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, None);
+        let (book, ids) = crate::shots::sample_book();
+        app.book = book;
+        let path = std::env::temp_dir().join(format!("wordmill-audio-review-{}.novel", std::process::id()));
+        app.path = Some(path.clone());
+        app.selected = Some(ids.mills);
+        app.audio_service_on = true;
+        app.api_key = "fake-key".into();
+        app.go_audio(AudioPage::Review);
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.audio_workspace(ui));
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let _ = frame(&mut app, vec![]);
+        let click = |app: &mut App, label| {
+            let widgets = frame(app, vec![]);
+            let bounds = widgets.nodes.iter().find_map(|(_, node)| {
+                (node.label() == Some(label)).then(|| node.bounds()).flatten()
+            }).expect(label);
+            let pos = egui::pos2(((bounds.x0 + bounds.x1) * 0.5) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32);
+            let event = |pressed| egui::Event::PointerButton {
+                pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+            };
+            let _ = frame(app, vec![egui::Event::PointerMoved(pos), event(true)]);
+            let _ = frame(app, vec![event(false)]);
+        };
+        click(&mut app, "Generate audio");
+        let one = app.gen_confirm.take().expect("section cost confirmation");
+        assert_eq!(one.sections, [ids.mills]);
+        assert!(one.chars > 0);
+        click(&mut app, "Generate all…");
+        let all = app.gen_confirm.take().expect("whole-book cost confirmation");
+        assert!(all.sections.len() > 1 && all.sections.contains(&ids.mills));
+        assert!(all.chars > one.chars);
+        assert!(app.gen_active.is_none() && app.gen_queue.is_empty());
+
+        crate::model::write_book_file(&path, &app.book).unwrap();
+        let (reopened, _) = crate::model::read_book_file(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(reopened.audio, app.book.audio);
+        let before = app.book.find(ids.mills).unwrap();
+        let after = reopened.find(ids.mills).unwrap();
+        assert_eq!(after.audio_section, before.audio_section);
+        assert_eq!(after.audio_edits, before.audio_edits);
     }
 }

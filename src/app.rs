@@ -305,6 +305,8 @@ pub struct App {
     front: Option<Front>,
     tab: Tab,
     audio_page: AudioPage,
+    audio_sidebar_open: [bool; 2],
+    audio_inspector_open: [bool; 2],
     /// Rail icon under the pointer and when the pointer arrived.
     rail_hover: Option<(Side, f64)>,
     format_device: pages::Device,
@@ -502,6 +504,8 @@ impl App {
             front: None,
             tab: Tab::Edit,
             audio_page: AudioPage::Setup,
+            audio_sidebar_open: [true; 2],
+            audio_inspector_open: [true; 2],
             rail_hover: None,
             format_device: pages::Device::default(),
             format_text: pages::TextSize::default(),

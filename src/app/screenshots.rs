@@ -61,6 +61,11 @@ impl App {
                 self.side = Side::World;
                 self.selected_world = Some(ids.plain);
             }
+            Shot::AudioSetup => {
+                self.tab = Tab::Audio;
+                self.audio_page = AudioPage::Setup;
+                self.selected_char = Some(ids.quixote);
+            }
             Shot::Audio => {
                 self.tab = Tab::Audio;
                 self.audio_page = AudioPage::Review;

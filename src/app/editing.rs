@@ -5,7 +5,7 @@ use crate::editor::{Env, FormatCmd, SpellAction};
 use crate::model::NodeKind;
 use crate::search::Match;
 use eframe::egui::{Align, Color32, FontFamily, FontId, Key, Sense, self, vec2};
-use super::{App, AudioPage, OutlineAction, Side, Tab, bible, cards, fmt_thousands, header, outline_filter, outline_rename_id, plot, title_rename_id};
+use super::{App, OutlineAction, Side, Tab, bible, cards, fmt_thousands, header, outline_filter, outline_rename_id, plot, title_rename_id};
 
 impl App {
     /// The selected section: its type, title, synopsis and text. In focus mode
@@ -360,7 +360,7 @@ impl App {
         self.apply_outline_actions(ui.ctx(), actions);
     }
 
-    fn apply_outline_actions(&mut self, ctx: &egui::Context, actions: Vec<OutlineAction>) {
+    pub(super) fn apply_outline_actions(&mut self, ctx: &egui::Context, actions: Vec<OutlineAction>) {
         for action in actions {
             let added = matches!(action, OutlineAction::AddRoot | OutlineAction::AddChild(_) | OutlineAction::AddAfter(_));
             self.apply(action);
@@ -419,35 +419,19 @@ impl App {
     }
 
     pub(super) fn edit_tab(&mut self, ui: &mut egui::Ui, mut fmt: Option<FormatCmd>) {
-        let audio = self.side == Side::Text && self.tab == Tab::Audio;
-        if self.side == Side::Text && !audio {
-            self.manuscript_outline(ui, false);
-        } else if self.side == Side::Characters {
-            self.story_sidebar(ui, "Characters", Self::character_list_ui);
-        } else if self.side == Side::World {
-            self.story_sidebar(ui, "Background", Self::world_list_ui);
-        } else if self.side == Side::Timeline {
-            self.story_sidebar(ui, "Moments", Self::timeline_list_ui);
-        } else {
-            let mut actions = Vec::new();
-            egui::Panel::left("outline").default_size(212.0).min_size(200.0).frame(Self::workspace_column(ui)).show(ui, |ui| match self.side {
-                Side::Text => match self.audio_page {
-                    AudioPage::Setup => {
-                        let before = self.selected_char;
-                        self.character_list_ui(ui);
-                        if self.selected_char != before {
-                            self.audio_setup_jump = self.selected_char;
-                        }
-                    }
-                    AudioPage::Review => actions = self.outline_ui(ui, false),
-                },
-                Side::History => self.history_list_ui(ui),
-                _ => unreachable!("story views use their own sidebar"),
-            });
-            self.apply_outline_actions(ui.ctx(), actions);
+        if self.side == Side::Text && self.tab == Tab::Audio {
+            self.audio_workspace(ui);
+            return;
         }
-
-        let writing = (self.side == Side::Text && !audio && self.front.is_none()) || self.side == Side::World;
+        match self.side {
+            Side::Text => self.manuscript_outline(ui, false),
+            Side::Characters => self.story_sidebar(ui, "Characters", Self::character_list_ui),
+            Side::World => self.story_sidebar(ui, "Background", Self::world_list_ui),
+            Side::Timeline => self.story_sidebar(ui, "Moments", Self::timeline_list_ui),
+            Side::History => self.story_sidebar(ui, "Saved versions", Self::history_list_ui),
+            Side::Cards | Side::Plot => unreachable!("board views use their own layout"),
+        }
+        let writing = (self.side == Side::Text && self.front.is_none()) || self.side == Side::World;
         let (command, on_inspector) = if writing {
             self.writing_inspector(ui, false)
         } else {
@@ -482,20 +466,6 @@ impl App {
                 Side::Characters => self.characters_ui(ui),
                 Side::World => self.world_ui(ui, fmt),
                 Side::Timeline => self.timeline_ui(ui),
-                Side::Text if audio => {
-                    ui.horizontal(|ui| {
-                        for (page, label) in [(AudioPage::Setup, "Setup"), (AudioPage::Review, "Review and Generate")] {
-                            if crate::theme::glass_button(ui, label, self.audio_page == page).clicked() {
-                                self.audio_page = page;
-                            }
-                        }
-                    });
-                    ui.separator();
-                    match self.audio_page {
-                        AudioPage::Setup => self.audio_setup_ui(ui),
-                        AudioPage::Review => self.audio_ui(ui),
-                    }
-                }
                 Side::Text => match self.front {
                     Some(f) => self.front_ui(ui, f),
                     None => self.document_ui(ui, &matches, fmt, false),
