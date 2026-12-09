@@ -285,6 +285,7 @@ mod cast;
 mod editing;
 mod history;
 mod preview;
+mod page_formatting;
 mod dialogs;
 mod audio_view;
 mod launcher;
@@ -314,6 +315,9 @@ pub struct App {
     format_inspector: bool,
     /// Page to scroll the Format view to.
     format_jump: Option<usize>,
+    format_selection: Option<page_formatting::Selection>,
+    format_dragging: bool,
+    format_reveal_selection: bool,
     /// First page visible in the Format view.
     format_page: usize,
     /// Thumbnails visible last frame, and the page they last followed.
@@ -502,6 +506,9 @@ impl App {
             format_thumbs: true,
             format_inspector: true,
             format_jump: None,
+            format_selection: None,
+            format_dragging: false,
+            format_reveal_selection: false,
             format_page: 0,
             thumb_range: 0..0,
             thumb_followed: 0,
@@ -945,11 +952,15 @@ impl eframe::App for App {
             self.refresh_mentions();
         }
 
+        if self.tab != Tab::Format {
+            self.format_selection = None;
+            self.format_dragging = false;
+        }
         match self.tab {
             Tab::Edit => self.edit_tab(ui, fmt),
             Tab::Cards => self.cards_tab(ui),
             Tab::Plot => self.plot_tab(ui),
-            Tab::Format => self.format_tab(ui),
+            Tab::Format => self.format_tab(ui, fmt),
         }
 
         self.windows(&ctx);

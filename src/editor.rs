@@ -383,7 +383,7 @@ fn source_selection(text: &str, projection: &Projection, range: Range<usize>) ->
     byte_to_char(text, right)..byte_to_char(text, projection.source_end(range.end).max(right))
 }
 
-fn selection_formatting(text: &str, range: Range<usize>, pending: Option<[bool; 3]>) -> FormattingState {
+pub fn selection_formatting(text: &str, range: Range<usize>, pending: Option<[bool; 3]>) -> FormattingState {
     let start = char_to_byte(text, range.start);
     let end = char_to_byte(text, range.end);
     let bounds = format::selected_paragraphs(text, &range);
@@ -433,6 +433,19 @@ fn selection_formatting(text: &str, range: Range<usize>, pending: Option<[bool; 
     FormattingState { inline, paragraph }
 }
 
+pub fn format_range(text: &mut String, range: Range<usize>, command: FormatCmd) -> Range<usize> {
+    match command {
+        FormatCmd::Bold => format::toggle_inline(text, range, InlineStyle::Bold),
+        FormatCmd::Italic => format::toggle_inline(text, range, InlineStyle::Italic),
+        FormatCmd::Underline => format::toggle_inline(text, range, InlineStyle::Underline),
+        FormatCmd::Heading(level) => format::toggle_heading(text, range, level),
+        FormatCmd::Body => format::clear_paragraph_style(text, range),
+        FormatCmd::UnorderedList => format::toggle_list(text, range, ListKind::Unordered),
+        FormatCmd::OrderedList => format::toggle_list(text, range, ListKind::Ordered),
+        FormatCmd::Note => format::toggle_note(text, range),
+    }
+}
+
 /// Apply a formatting command to the selection stored for text edit `id`.
 /// Restores the resulting selection and gives focus back to the edit.
 /// Returns whether the command changed the stored text.
@@ -467,7 +480,7 @@ pub fn apply_format(ui: &egui::Ui, id: Id, text: &mut String, cmd: FormatCmd) ->
         ui.data_mut(|d| d.remove::<PendingInline>(pending_id));
         let before = text.clone();
         let offset = caret.map(|at| at.saturating_sub(range.start));
-        let new = format::toggle_inline(text, range, style);
+        let new = format_range(text, range, cmd);
         let new = offset.map_or(new.clone(), |offset| {
             let at = (new.start + offset).min(new.end);
             at..at
@@ -477,20 +490,10 @@ pub fn apply_format(ui: &egui::Ui, id: Id, text: &mut String, cmd: FormatCmd) ->
     }
     ui.data_mut(|d| d.remove::<PendingInline>(pending_id));
     let old_len = text.len();
-    let new = match cmd {
-        FormatCmd::Bold | FormatCmd::Italic | FormatCmd::Underline => unreachable!(),
-        FormatCmd::Heading(l) => format::toggle_heading(text, sel, l),
-        FormatCmd::Body => {
-            let selection = format::clear_paragraph_style(text, sel);
-            if text.len() == old_len {
-                return false;
-            }
-            selection
-        }
-        FormatCmd::UnorderedList => format::toggle_list(text, sel, ListKind::Unordered),
-        FormatCmd::OrderedList => format::toggle_list(text, sel, ListKind::Ordered),
-        FormatCmd::Note => format::toggle_note(text, sel),
-    };
+    let new = format_range(text, sel, cmd);
+    if cmd == FormatCmd::Body && text.len() == old_len {
+        return false;
+    }
     store_format_cursor(ui, id, state, text, new);
     true
 }

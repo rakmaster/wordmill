@@ -1,6 +1,7 @@
 //! Front matter and the Format tab.
 
-use crate::{icons, pages};
+use crate::{editor::FormatCmd, icons, pages};
+use super::page_formatting;
 use crate::icons::Icon;
 use crate::model::{BodyFont, ChapterHeading, CopyrightTemplate, FirstLine, HeadingAlign, NodeId, SceneBreak};
 use eframe::egui::{Align, Align2, FontId, Sense, Stroke, self, vec2};
@@ -201,7 +202,7 @@ impl App {
 
     // ---------- Format tab ----------
 
-    pub(super) fn format_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn format_tab(&mut self, ui: &mut egui::Ui, mut command: Option<FormatCmd>) {
         let ctx = ui.ctx().clone();
         let key = pages::key(&self.book, self.format_device, self.format_text, ctx.pixels_per_point());
         if self.format_cache.as_ref().is_none_or(|(k, _)| *k != key) {
@@ -210,6 +211,12 @@ impl App {
         }
         let layout = self.format_cache.as_ref().unwrap().1.clone();
         let cover = self.cover_texture(&ctx);
+        if std::mem::take(&mut self.format_reveal_selection)
+            && let Some(page) = self.format_selection.and_then(|selection| page_formatting::page_for_selection(&layout, selection))
+            && page != self.format_page
+        {
+            self.format_jump = Some(page);
+        }
 
         egui::Panel::top("format_toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -237,6 +244,11 @@ impl App {
                      Chapters always start on a new screen. The cover, title page and copyright aren't counted.",
                 );
             });
+            let state = self.page_formatting_state();
+            let (toolbar_command, _) = ui.add_enabled_ui(state.is_some(), |ui| {
+                Self::format_bar(ui, state.unwrap_or_default(), false)
+            }).inner;
+            command = toolbar_command.or(command);
         });
 
         let canvas = shade(ui.visuals(), 0.08);
@@ -288,6 +300,10 @@ impl App {
         }
 
         let mut open: Option<(Option<NodeId>, pages::PageKind)> = None;
+        let (pointer, pressed, released) = ui.input(|i| {
+            let button = egui::PointerButton::Primary;
+            (i.pointer.interact_pos(), i.pointer.button_pressed(button), i.pointer.button_released(button))
+        });
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(canvas)).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let gap = 28.0;
@@ -306,13 +322,35 @@ impl App {
                     );
                     let page = &layout.pages[i];
                     pages::paint_page(ui.painter(), rect, &layout, page, cover.as_ref());
-                    let resp = ui.interact(rect, ui.scope_id().with(("page", i)), Sense::click());
-                    if resp.on_hover_text("Double-click to edit").double_clicked() {
+                    let resp = ui.interact(rect, ui.scope_id().with(("page", i)), Sense::click_and_drag());
+                    if let Some(point) = pointer.filter(|point| rect.contains(*point) && ui.rect_contains_pointer(rect)) {
+                        let hit = page_formatting::hit(rect, &layout, page, point);
+                        if pressed {
+                            self.begin_page_selection(hit);
+                            self.format_dragging = hit.is_some();
+                            ctx.request_repaint();
+                        } else if self.format_dragging && let Some(hit) = hit {
+                            self.extend_page_selection(hit);
+                            ctx.request_repaint();
+                        }
+                    }
+                    if let Some(selection) = self.format_selection {
+                        let color = egui::Color32::from_rgba_unmultiplied(178, 77, 38, 50);
+                        selection.paint(ui.painter(), rect, &layout, page, color);
+                    }
+                    if resp.double_clicked() {
                         open = Some((page.section, page.kind));
                     }
                 }
             });
         });
+        if released {
+            self.format_dragging = false;
+        }
+        if let Some(command) = command {
+            self.format_page_selection(command);
+            ctx.request_repaint();
+        }
         if let Some((section, kind)) = open {
             self.show_text();
             match kind {
@@ -479,6 +517,102 @@ mod tests {
     use super::*;
 
     #[test]
+    fn page_drag_formats_manuscript_and_keeps_selection_after_reflow() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, None);
+        let original = "alpha [[private]] café and **bold** text.";
+        app.book.roots[0].body = original.into();
+        app.format_jump = Some(3);
+        let frame = |app: &mut App, events, command| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.format_tab(ui, command));
+            output.textures_delta.clear();
+            output
+        };
+        fn locate(shape: &egui::Shape) -> Option<&egui::epaint::TextShape> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.job.text.contains("café and bold text") => Some(text),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(locate),
+                _ => None,
+            }
+        }
+        let _ = frame(&mut app, vec![], None);
+        let output = frame(&mut app, vec![], None);
+        let text = output.shapes.iter().find_map(|shape| locate(&shape.shape)).unwrap();
+        let offset = text.galley.job.text.split("café").next().unwrap().chars().count();
+        let at = |index| {
+            let cursor = egui::text::CCursor::new(index);
+            text.pos + text.galley.pos_from_cursor(cursor).center().to_vec2()
+        };
+        let start = at(offset);
+        let end = at(offset + 4);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+        };
+        let _ = frame(&mut app, vec![egui::Event::PointerMoved(start), button(start, true)], None);
+        let _ = frame(&mut app, vec![egui::Event::PointerMoved(end)], None);
+        let _ = frame(&mut app, vec![button(end, false)], None);
+        assert!(app.page_formatting_state().is_some());
+
+        let output = frame(&mut app, vec![], None);
+        let italic = output.platform_output.accesskit_update.unwrap().nodes.into_iter()
+            .find_map(|(_, node)| (node.label() == Some("I")).then(|| node.bounds()).flatten())
+            .unwrap();
+        let italic = egui::pos2(((italic.x0 + italic.x1) / 2.0) as f32, ((italic.y0 + italic.y1) / 2.0) as f32);
+        let _ = frame(&mut app, vec![egui::Event::PointerMoved(italic), button(italic, true)], None);
+        let _ = frame(&mut app, vec![button(italic, false)], None);
+        assert_eq!(app.book.roots[0].body, "alpha [[private]] *café* and **bold** text.");
+        let _ = frame(&mut app, vec![], None);
+        assert_eq!(app.page_formatting_state().unwrap().inline[1], crate::editor::InlineSelection::On);
+        let _ = frame(&mut app, vec![], Some(FormatCmd::Heading(2)));
+        let output = frame(&mut app, vec![], None);
+        let heading = output.shapes.iter().find_map(|shape| locate(&shape.shape)).unwrap();
+        assert_eq!(heading.galley.job.text, "alpha café and bold text.");
+        assert!(app.book.roots[0].body.starts_with("## "));
+        assert!(app.page_formatting_state().is_some());
+        app.undo_outline();
+        assert_eq!(app.book.roots[0].body, "alpha [[private]] *café* and **bold** text.");
+
+        // The same selected paragraph can switch list styles before saving.
+        let section = app.book.roots[0].id;
+        let start = app.book.roots[0].body.find("café").unwrap();
+        app.begin_page_selection(Some((section, start)));
+        app.extend_page_selection((section, start + "café".len()));
+        let style = app.book.style.clone();
+        let _ = frame(&mut app, vec![], Some(FormatCmd::UnorderedList));
+        assert!(app.book.roots[0].body.starts_with("- "));
+        let _ = frame(&mut app, vec![], Some(FormatCmd::OrderedList));
+        assert!(app.book.roots[0].body.starts_with("1. "));
+        assert_eq!(app.book.style, style);
+
+        let file = std::env::temp_dir().join(format!("wordmill-preview-{}.novel", std::process::id()));
+        crate::model::write_book_file(&file, &app.book).unwrap();
+        let (reopened, newer) = crate::model::read_book_file(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert!(!newer);
+        assert_eq!(reopened.roots[0].body, app.book.roots[0].body);
+
+        let epub = crate::epub::build(&reopened, "2026-12-09T00:00:00Z").unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(epub)).unwrap();
+        let mut chapter = String::new();
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index).unwrap();
+            if entry.name().unwrap().ends_with(".xhtml") {
+                std::io::Read::read_to_string(&mut entry, &mut chapter).unwrap();
+            }
+        }
+        assert!(chapter.contains("<ol>"), "{chapter}");
+        assert!(chapter.contains("<em>café</em>"), "{chapter}");
+        assert!(!chapter.contains("private"));
+    }
+
+    #[test]
     fn panel_arrows_reverse_when_collapsed_and_fit_on_one_line() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
@@ -489,7 +623,7 @@ mod tests {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
                 ..Default::default()
             };
-            let mut output = ctx.run_ui(input, |ui| app.format_tab(ui));
+            let mut output = ctx.run_ui(input, |ui| app.format_tab(ui, None));
             output.textures_delta.clear();
             let mut arrows = output.platform_output.accesskit_update.unwrap().nodes.into_iter()
                 .filter_map(|(_, node)| {

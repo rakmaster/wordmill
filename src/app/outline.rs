@@ -22,6 +22,7 @@ impl App {
     pub(super) fn undo_outline(&mut self) {
         if let Some(b) = self.undo.pop() {
             self.book = b;
+            self.format_selection = None;
             if self.selected.is_some_and(|s| self.book.find(s).is_none()) {
                 self.selected = self.book.roots.first().map(|n| n.id);
             }

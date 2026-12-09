@@ -47,6 +47,9 @@ impl App {
         self.launcher_error.clear();
         self.front = None;
         self.format_cache = None;
+        self.format_selection = None;
+        self.format_dragging = false;
+        self.format_reveal_selection = false;
         self.format_page = 0;
         self.cover_tex = None;
         self.history = History::default();

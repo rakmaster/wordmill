@@ -341,7 +341,7 @@ impl App {
         }
     }
 
-    fn format_bar(ui: &mut egui::Ui, state: editor::FormattingState) -> (Option<FormatCmd>, bool) {
+    pub(super) fn format_bar(ui: &mut egui::Ui, state: editor::FormattingState, include_note: bool) -> (Option<FormatCmd>, bool) {
         let mut fmt = None;
         let mut pointer_on_menu = false;
         let toolbar = ui.horizontal(|ui| {
@@ -399,16 +399,18 @@ impl App {
                     }
                     pointer_on_menu |= ui.rect_contains_pointer(ui.min_rect());
                 });
-            ui.separator();
-            if ui
-                .add(egui::Button::new("Note").fill(crate::editor::note_fill(ui.visuals())).min_size(vec2(44.0, 24.0)))
-                .on_hover_text(
-                    "A note to yourself, in [[double brackets]]. Notes never print or export, \
-                     and aren't counted as words. (Cmd/Ctrl+Shift+N)",
-                )
-                .clicked()
-            {
-                fmt = Some(FormatCmd::Note);
+            if include_note {
+                ui.separator();
+                if ui
+                    .add(egui::Button::new("Note").fill(crate::editor::note_fill(ui.visuals())).min_size(vec2(44.0, 24.0)))
+                    .on_hover_text(
+                        "A note to yourself, in [[double brackets]]. Notes never print or export, \
+                         and aren't counted as words. (Cmd/Ctrl+Shift+N)",
+                    )
+                    .clicked()
+                {
+                    fmt = Some(FormatCmd::Note);
+                }
             }
         });
         (fmt, toolbar.response.contains_pointer() || pointer_on_menu)
@@ -480,7 +482,7 @@ impl App {
             let mut enter_focus = false;
             egui::Panel::top("format_bar").show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let (command, pointer_inside) = Self::format_bar(ui, formatting);
+                    let (command, pointer_inside) = Self::format_bar(ui, formatting, true);
                     fmt = command.or(fmt);
                     pointer_on_formatting = pointer_inside;
                     if text {
