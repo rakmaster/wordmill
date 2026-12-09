@@ -16,6 +16,7 @@ const DOUBLE_SPACING: f32 = 2.3;
 const SINGLE_SPACING: f32 = 1.45;
 /// Standard manuscript: 0.5" first-line indent at 12 pt = 3 em.
 const INDENT_EM: f32 = 3.0;
+const LIST_INSET_EM: f32 = 1.5;
 /// Standard manuscript: 6.5" text column at 12 pt = 39 em.
 const COLUMN_EM: f32 = 39.0;
 
@@ -151,7 +152,11 @@ fn build_job(
             ..Default::default()
         };
         let para_start = a == 0 || text.as_bytes()[a - 1] == b'\n';
-        let indent = if manuscript && para_start && style.heading == 0 && !style.list {
+        let indent = if !para_start {
+            0.0
+        } else if style.list {
+            size * if manuscript { INDENT_EM } else { LIST_INSET_EM }
+        } else if manuscript && style.heading == 0 {
             size * INDENT_EM
         } else {
             0.0
@@ -175,6 +180,86 @@ fn build_job(
         }
     }
     job
+}
+
+/// Keep soft-wrapped list lines aligned with the text after the marker.
+fn layout_editor_job(ui: &egui::Ui, job: LayoutJob, source: &str) -> std::sync::Arc<egui::Galley> {
+    let original = ui.fonts_mut(|fonts| fonts.layout_job(job));
+    if !original.job.wrap.max_width.is_finite()
+        || !source.lines().any(|line| matches!(ParagraphStyle::of(line), ParagraphStyle::List(_)))
+    {
+        return original;
+    }
+
+    let mut rows = Vec::with_capacity(original.rows.len());
+    let mut adjusted = false;
+    let mut y_offset = 0.0;
+    let mut line_start = 0;
+    let paragraphs = original.rows.split_inclusive(|row| row.ends_with_newline);
+    for ((paragraph, source_line), visible_line) in paragraphs.zip(source.split('\n')).zip(original.job.text.split('\n')) {
+        let first = &paragraph[0];
+        let last = &paragraph[paragraph.len() - 1];
+        let prefix = format::paragraph_prefix_len(source_line);
+        let continuation = if paragraph.len() > 1
+            && matches!(ParagraphStyle::of(source_line), ParagraphStyle::List(_))
+            && prefix < first.glyphs.len()
+        {
+            let indent = first.x_offset(egui::text::CharIndex(prefix));
+            let first_line_bytes = char_to_byte(visible_line, first.glyphs.len());
+            // Read the split from the same displayed string the fonts laid out.
+            let tail_start = line_start + first_line_bytes;
+            let tail_end = line_start + visible_line.len();
+            let mut tail = LayoutJob::default();
+            tail.wrap.max_width = (original.job.wrap.max_width - indent).max(1.0);
+            let sections = &original.job.sections;
+            let first_section = sections.partition_point(|section| section.byte_range.end.0 <= tail_start);
+            for section in sections[first_section..].iter().take_while(|section| section.byte_range.start.0 < tail_end) {
+                let start = section.byte_range.start.0.max(tail_start);
+                let end = section.byte_range.end.0.min(tail_end);
+                if start < end {
+                    tail.append(&original.job.text[start..end], 0.0, section.format.clone());
+                }
+            }
+            let tail = ui.fonts_mut(|fonts| fonts.layout_job(tail));
+            Some((indent, tail))
+        } else {
+            None
+        };
+        if let Some((indent, tail)) = continuation {
+            adjusted = true;
+            let mut first = first.clone();
+            first.pos.y += y_offset;
+            let top = first.rect().bottom();
+            rows.push(first);
+            rows.extend(tail.rows.iter().cloned().map(|mut row| {
+                row.pos += egui::vec2(indent, top);
+                row
+            }));
+            let end = rows.last_mut().unwrap();
+            end.ends_with_newline = last.ends_with_newline;
+            y_offset = end.rect().bottom() - last.rect().bottom();
+        } else {
+            rows.extend(paragraph.iter().cloned().map(|mut row| {
+                row.pos.y += y_offset;
+                row
+            }));
+        }
+        line_start += visible_line.len() + 1;
+    }
+
+    if !adjusted {
+        return original;
+    }
+    let mut galley = (*original).clone();
+    galley.rect.max.y += y_offset;
+    galley.rect.max.x = rows.iter().map(|row| row.rect().right()).fold(0.0, f32::max);
+    galley.mesh_bounds = rows.iter().fold(egui::Rect::NOTHING, |bounds, row| {
+        bounds.union(row.visuals.mesh_bounds.translate(row.pos.to_vec2()))
+    });
+    galley.num_vertices = rows.iter().map(|row| row.visuals.mesh.vertices.len()).sum();
+    galley.num_indices = rows.iter().map(|row| row.visuals.mesh.indices.len()).sum();
+    galley.rows = rows;
+    std::sync::Arc::new(galley)
 }
 
 /// A misspelled word or a grammar issue, for the right-click menu.
@@ -255,8 +340,16 @@ fn char_to_byte(s: &str, c: usize) -> usize {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FormattingState {
-    pub inline: [bool; 3],
+    pub inline: [InlineSelection; 3],
     pub paragraph: ParagraphStyle,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InlineSelection {
+    #[default]
+    Off,
+    On,
+    Mixed,
 }
 
 pub fn formatting_state(ctx: &egui::Context, id: Id, text: &str) -> FormattingState {
@@ -299,12 +392,14 @@ fn selection_formatting(text: &str, range: Range<usize>, pending: Option<[bool; 
     let paragraph = paragraphs.next().unwrap_or_default();
     let paragraph = if paragraphs.any(|p| p != paragraph) { ParagraphStyle::Mixed } else { paragraph };
     let mut active = [false; 3];
+    let mut inactive = [false; 3];
     let spans = format::spans(selected);
     let start = start - bounds.start;
     let end = end - bounds.start;
     let mut record = |style: Style| {
         for (i, kind) in InlineStyle::ALL.into_iter().enumerate() {
             active[i] |= kind.active(style);
+            inactive[i] |= !kind.active(style);
         }
     };
     if range.is_empty() {
@@ -324,7 +419,17 @@ fn selection_formatting(text: &str, range: Range<usize>, pending: Option<[bool; 
             }
         }
     }
-    let inline = std::array::from_fn(|i| active[i] || pending.is_some_and(|p| p[i]));
+    let inline = std::array::from_fn(|i| {
+        if let Some(pending) = pending {
+            if pending[i] { InlineSelection::On } else { InlineSelection::Off }
+        } else {
+            match (active[i], inactive[i]) {
+                (true, true) => InlineSelection::Mixed,
+                (true, false) => InlineSelection::On,
+                _ => InlineSelection::Off,
+            }
+        }
+    });
     FormattingState { inline, paragraph }
 }
 
@@ -589,8 +694,9 @@ pub fn styled_multiline(
     let source = RefCell::new(std::mem::take(text));
     let mut buffer = Buffer::new(&source, projection::load_history(ui.ctx(), id));
     let mut layouter = |ui: &egui::Ui, _: &dyn TextBuffer, wrap: f32| {
-        let job = build_job(&source.borrow(), wrap, look, &[], None);
-        ui.fonts_mut(|f| f.layout_job(job))
+        let source = source.borrow();
+        let job = build_job(&source, wrap, look, &[], None);
+        layout_editor_job(ui, job, &source)
     };
     format_next_input(ui, id);
     let output = egui::TextEdit::multiline(&mut buffer)
@@ -646,7 +752,7 @@ pub fn body_editor(
         let hl = query.map(|q| search::find_in_text(&t, q)).unwrap_or_default();
         let current = current.as_ref().filter(|r| r.end <= t.len() && t.is_char_boundary(r.start) && t.is_char_boundary(r.end));
         let job = build_job(&t, wrap, look, &hl, current);
-        ui.fonts_mut(|f| f.layout_job(job))
+        layout_editor_job(ui, job, &t)
     };
 
     // Indentation comes from the paragraph style, never from tab characters.
@@ -808,15 +914,55 @@ mod formatting_tests {
     fn detects_uniform_mixed_and_pending_formatting() {
         let text = "## **Café** and *tea*\n- More";
         let bold = selection_formatting(text, 5..9, None);
-        assert_eq!(bold.inline, [true, false, false]);
+        assert_eq!(bold.inline, [InlineSelection::On, InlineSelection::Off, InlineSelection::Off]);
         assert_eq!(bold.paragraph, ParagraphStyle::Heading(2));
         let mixed = selection_formatting(text, 0..text.chars().count(), None);
-        assert_eq!(mixed.inline, [true, true, false]);
+        assert_eq!(mixed.inline, [InlineSelection::Mixed, InlineSelection::Mixed, InlineSelection::Off]);
         assert_eq!(mixed.paragraph, ParagraphStyle::Mixed);
         let caret = selection_formatting(text, 6..6, None);
-        assert!(caret.inline[0]);
+        assert_eq!(caret.inline[0], InlineSelection::On);
         let pending = selection_formatting("one   two", 4..4, Some([false, false, true]));
-        assert!(pending.inline[2]);
+        assert_eq!(pending.inline[2], InlineSelection::On);
+    }
+
+    #[test]
+    fn wrapped_lists_align_with_the_item_text() {
+        let ctx = egui::Context::default();
+        install_fonts(&ctx);
+        let raw = "  - **Café** and other words on a wrapped line\n12. Several more words in a numbered item\nAfter";
+        let look = Look {
+            size: 18.0, color: Color32::BLACK, weak: Color32::GRAY, manuscript: false, note: Color32::YELLOW,
+        };
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for manuscript in [false, true] {
+                let wrap = 210.0;
+                let look = Look { manuscript, ..look };
+                let job = build_job(raw, wrap, look, &[], None);
+                let galley = layout_editor_job(ui, job, raw);
+                assert!(galley.job.text.starts_with("  • Café"));
+                let paragraphs: Vec<_> = galley.rows.split_inclusive(|row| row.ends_with_newline).collect();
+                let numbered_marker = paragraphs[1][0].x_offset(egui::text::CharIndex(0));
+                let nested_bullet = paragraphs[0][0].x_offset(egui::text::CharIndex(2));
+                let expected_inset = look.size * if manuscript { INDENT_EM } else { LIST_INSET_EM };
+                assert_eq!(numbered_marker, expected_inset);
+                assert!(nested_bullet > numbered_marker);
+                for paragraph in &paragraphs[..2] {
+                    assert!(paragraph.len() > 1);
+                    let text_start = paragraph[0].x_offset(egui::text::CharIndex(4));
+                    assert!(text_start > 0.0);
+                    for row in &paragraph[1..] {
+                        assert_eq!(row.pos.x, text_start);
+                        assert!(row.rect().right() <= wrap + 1.0);
+                    }
+                }
+                assert_eq!(paragraphs[2][0].pos.x, 0.0);
+                let displayed: String = galley.rows.iter().flat_map(|row| {
+                    row.glyphs.iter().map(|glyph| glyph.chr).chain(row.ends_with_newline.then_some('\n'))
+                }).collect();
+                assert_eq!(displayed, galley.job.text);
+            }
+        });
+        output.textures_delta.clear();
     }
 
     #[test]
@@ -830,7 +976,7 @@ mod formatting_tests {
         assert_eq!(job.sections[0].format.font_id, serif(true, 18.0));
         let projection = Projection::new(raw);
         let state = selection_formatting(raw, source_selection(raw, &projection, 10..17), None);
-        assert_eq!(state.inline, [true, false, false]);
+        assert_eq!(state.inline, [InlineSelection::Mixed, InlineSelection::Off, InlineSelection::Off]);
     }
 
     #[test]

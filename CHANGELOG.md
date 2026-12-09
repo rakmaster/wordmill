@@ -12,6 +12,10 @@ below when it changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Bold, Italic, and Underline distinguish mixed selections from fully formatted text. Bulleted and numbered lists are inset from the margin, and wrapped lines align beneath the item text.
+
 ## [0.9.3] - 2026-12-08
 
 ### Changed
