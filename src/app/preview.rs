@@ -323,7 +323,9 @@ impl App {
                     let page = &layout.pages[i];
                     pages::paint_page(ui.painter(), rect, &layout, page, cover.as_ref());
                     let resp = ui.interact(rect, ui.scope_id().with(("page", i)), Sense::click_and_drag());
-                    if let Some(point) = pointer.filter(|point| rect.contains(*point) && ui.rect_contains_pointer(rect)) {
+                    if (pressed || self.format_dragging)
+                        && let Some(point) = pointer.filter(|point| rect.contains(*point) && ui.rect_contains_pointer(rect))
+                    {
                         let hit = page_formatting::hit(rect, &layout, page, point);
                         if pressed {
                             self.begin_page_selection(hit);
@@ -584,7 +586,7 @@ mod tests {
         let start = app.book.roots[0].body.find("café").unwrap();
         app.begin_page_selection(Some((section, start)));
         app.extend_page_selection((section, start + "café".len()));
-        let style = app.book.style.clone();
+        let style = app.book.style;
         let _ = frame(&mut app, vec![], Some(FormatCmd::UnorderedList));
         assert!(app.book.roots[0].body.starts_with("- "));
         let _ = frame(&mut app, vec![], Some(FormatCmd::OrderedList));

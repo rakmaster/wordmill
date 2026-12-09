@@ -977,9 +977,13 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("book.novel");
         std::fs::write(&path, original).unwrap();
+        let start = std::time::Instant::now();
         let context = eframe::CreationContext::_new_kittest(egui::Context::default());
         let mut app = App::new(&context, None);
+        println!("Headless app initialization: {:.2?}", start.elapsed());
+        let start = std::time::Instant::now();
         app.read_book(&path).unwrap();
+        println!("Open book in app: {:.2?}", start.elapsed());
         assert_eq!(app.book.format_version, expected_version);
         let chapter = app.book.roots[0].id;
         app.apply(OutlineAction::Rename(chapter, "Autosaved section".into()));
@@ -994,7 +998,9 @@ mod tests {
         frame(&mut app, 0.0);
         frame(&mut app, autosave::DELAY_SECS - 1.0);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        let start = std::time::Instant::now();
         frame(&mut app, autosave::DELAY_SECS);
+        println!("Autosave with daily snapshot: {:.2?}", start.elapsed());
         assert!(!app.dirty);
         assert_eq!(app.message, "Saved automatically · the earlier book is kept in History");
         let expected = serde_json::to_value(&app.book).unwrap();
@@ -1032,6 +1038,43 @@ mod tests {
         let path = std::env::var_os("WORDMILL_LONG_BOOK").expect("set WORDMILL_LONG_BOOK");
         let original = std::fs::read_to_string(path).unwrap();
         check_book_autosave("long-book-autosave", &original, 15);
+    }
+
+    #[test]
+    #[ignore = "requires WORDMILL_LONG_BOOK pointing to the generated Jane Eyre fixture"]
+    fn long_book_edit_typing() {
+        let path = std::env::var_os("WORDMILL_LONG_BOOK").expect("set WORDMILL_LONG_BOOK");
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, None);
+        app.read_book(std::path::Path::new(&path)).unwrap();
+        let section = app.book.roots[0].id;
+        app.selected = Some(section);
+        let original = app.book.roots[0].body.clone();
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.edit_tab(ui, None));
+            output.textures_delta.clear();
+        };
+        frame(&mut app, vec![]);
+        let editor = egui::Id::unique(("body", section));
+        ctx.memory_mut(|memory| memory.request_focus(editor));
+
+        let mut samples = Vec::new();
+        for ch in "A sentence.".chars() {
+            let start = std::time::Instant::now();
+            frame(&mut app, vec![egui::Event::Text(ch.to_string())]);
+            samples.push(start.elapsed());
+        }
+        samples.sort_unstable();
+        println!("Edit input frame median: {:.2?}, slowest: {:.2?}", samples[samples.len() / 2], samples.last().unwrap());
+        assert!(app.book.roots[0].body.contains("A sentence."));
+        assert_eq!(app.book.roots[0].body.len(), original.len() + "A sentence.".len());
+        assert!(app.dirty);
     }
 
     #[test]

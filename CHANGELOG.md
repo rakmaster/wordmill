@@ -12,6 +12,13 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-09
+
+### Changed
+
+- Prepare the macOS distribution build cache on the default branch for tagged releases to reuse.
+- Stop looking up text positions on Format pages when the mouse is idle.
+
 ## [0.9.5] - 2026-12-09
 
 ### Added
@@ -496,7 +503,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.6...HEAD
+[0.9.6]: https://github.com/rakmaster/wordmill/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/rakmaster/wordmill/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/rakmaster/wordmill/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/rakmaster/wordmill/compare/v0.9.2...v0.9.3

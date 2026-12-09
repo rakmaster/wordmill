@@ -14,3 +14,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
       - run: cargo test --locked
+
+  warm-macos-dist-cache:
+    # Tag builds can restore caches from the default branch.
+    if: github.event_name == 'push'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-dist
+      - run: cargo build --profile dist --locked --target aarch64-apple-darwin
+      - run: cargo build --profile dist --locked --target x86_64-apple-darwin

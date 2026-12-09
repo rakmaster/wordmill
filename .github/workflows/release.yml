@@ -19,6 +19,9 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos-dist
+          save-if: false
 
       - name: Check the tag matches Cargo.toml
         run: |
