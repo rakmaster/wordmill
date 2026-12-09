@@ -78,6 +78,12 @@ To update, open **Settings → Updates → Check for Updates** in Wordmill and c
 
 If macOS blocks a copy you downloaded from the official release, try opening it first, then go to **System Settings → Privacy & Security → Open Anyway** if the option is available. See [Apple’s instructions](https://support.apple.com/en-us/102445).
 
+## Windows and Linux downloads
+
+Wordmill releases from 0.10.3 include a Windows x64 ZIP and a Linux x64 tarball on the [GitHub releases page](https://github.com/rakmaster/wordmill/releases). Extract the archive, then launch the Wordmill executable. The Linux build uses the system graphical and ALSA audio libraries.
+
+Use **Help → Getting Started** to replay the walkthrough or **Help → How-to Guides** for the [online guides](https://wordmill.app/how-to). Use **Help → Report a Problem** to open the public issue form.
+
 ## Build & Run
 
 Requires a recent stable [Rust toolchain](https://rustup.rs/).

@@ -33,6 +33,8 @@ pub enum MenuAction {
     FocusMode,
     Settings,
     ReportProblem,
+    HowTo,
+    Walkthrough,
     CleanSpacing,
     Format(FormatCmd),
 }
@@ -64,6 +66,8 @@ impl MenuAction {
             "focus" => Self::FocusMode,
             "settings" => Self::Settings,
             "report_problem" => Self::ReportProblem,
+            "how_to" => Self::HowTo,
+            "walkthrough" => Self::Walkthrough,
             "clean_spacing" => Self::CleanSpacing,
             "fmt_bold" => Self::Format(FormatCmd::Bold),
             "fmt_italic" => Self::Format(FormatCmd::Italic),
@@ -200,7 +204,12 @@ impl NativeMenu {
         ]);
 
         let help_menu = Submenu::new("Help", true);
-        let _ = help_menu.append_items(&[&item("report_problem", "Report a Problem…", None)]);
+        let _ = help_menu.append_items(&[
+            &item("how_to", "How-to Guides…", None),
+            &item("walkthrough", "Getting Started…", None),
+            &sep(),
+            &item("report_problem", "Report a Problem…", None),
+        ]);
         let _ = menu.append_items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &format_menu, &help_menu]);
         menu.init_for_nsapp();
 

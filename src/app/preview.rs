@@ -280,7 +280,10 @@ impl App {
                             }).inner;
                             command = toolbar_command.or(command);
                             ui.separator();
-                            ui.strong("Book style");
+                            ui.horizontal(|ui| {
+                                ui.strong("Book style");
+                                super::help::tip(ui, self.contextual_help, "formatting", "Book style controls the layout used by this preview and by EPUB and PDF exports.");
+                            });
                             self.book_style_ui(ui);
                         });
                 });

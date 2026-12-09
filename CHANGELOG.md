@@ -12,6 +12,17 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-09
+
+### Added
+
+- An optional getting-started walkthrough, contextual help links, and a How-to Guides entry in Help.
+- Windows x64 ZIP and Linux x64 tarball builds alongside the macOS release downloads.
+
+### Changed
+
+- Help exposes the public problem report on every desktop platform and includes a link to reporting options.
+
 ## [0.10.2] - 2026-12-09
 
 ### Changed
@@ -532,7 +543,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.10.3...HEAD
+[0.10.3]: https://github.com/rakmaster/wordmill/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/rakmaster/wordmill/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/rakmaster/wordmill/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/rakmaster/wordmill/compare/v0.9.6...v0.10.0

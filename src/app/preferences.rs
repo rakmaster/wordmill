@@ -7,6 +7,8 @@ use crate::settings::Topic;
 impl App {
     pub(super) fn apply_settings(&mut self, ctx: &egui::Context, s: crate::settings::Settings) {
         self.font_size = s.font_size;
+        self.walkthrough_seen = s.walkthrough_seen;
+        self.contextual_help = s.contextual_help;
         self.manuscript_format = s.manuscript_layout;
         ctx.set_theme(egui::ThemePreference::from(s.theme));
         self.spell_on = s.spellcheck;
@@ -27,6 +29,8 @@ impl App {
     pub(super) fn current_settings(&self, ctx: &egui::Context) -> crate::settings::Settings {
         crate::settings::Settings {
             font_size: self.font_size,
+            walkthrough_seen: self.walkthrough_seen,
+            contextual_help: self.contextual_help,
             manuscript_layout: self.manuscript_format,
             theme: ctx.options(|o| o.theme_preference).into(),
             spellcheck: self.spell_on,
@@ -162,6 +166,7 @@ impl App {
                     ui,
                     "Double-spaced, with a half-inch first-line indent and a 6.5-inch column, like a printed manuscript.",
                 );
+                ui.checkbox(&mut self.contextual_help, "Show contextual help buttons");
                 ui.checkbox(&mut self.spell_on, "Check spelling as you type");
                 explain(
                     ui,
@@ -179,7 +184,10 @@ impl App {
             Topic::Manuscripts => self.contact_ui(ui),
             Topic::Export => {
                 use crate::pdf::PageSize;
-                ui.label(egui::RichText::new("PDF").strong());
+                ui.horizontal(|ui| {
+                    ui.strong("PDF");
+                    help::tip(ui, self.contextual_help, "export-pdf", "Choose Letter or A4 for a reading copy. Choose a trim size for a print interior.");
+                });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label("Page size");
@@ -201,7 +209,10 @@ impl App {
                 ui.add_space(6.0);
                 ui.weak("EPUB and PDF follow the Book style in the Format tab, which is saved with each book.");
             }
-            Topic::AudioService => self.audio_service_ui(ui),
+            Topic::AudioService => {
+                help::tip(ui, self.contextual_help, "audio", "Connect ElevenLabs with your API key to choose voices and generate audio.");
+                self.audio_service_ui(ui);
+            }
             Topic::Updates => {
                 self.update_check.show(ui);
                 ui.separator();
@@ -209,12 +220,16 @@ impl App {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(reporting::report_url()));
                 }
                 ui.weak("GitHub reports are public. Remove private manuscript text before submitting.");
+                ui.hyperlink_to("How to report a problem", format!("{}/reporting", help::HOW_TO));
             }
         }
     }
 
     fn contact_ui(&mut self, ui: &mut egui::Ui) {
-        ui.label(egui::RichText::new("Title page contact details").strong());
+        ui.horizontal(|ui| {
+            ui.strong("Title page contact details");
+            help::tip(ui, self.contextual_help, "import-export", "These details appear on standard manuscript exports such as Word and ODT.");
+        });
         ui.weak("Optional. Shown under your name at the top of Word and ODT manuscripts, so agents and editors can reach you. Leave blank to show just your name.");
         ui.add_space(4.0);
         let before = self.contact.clone();
