@@ -1,10 +1,10 @@
 use crate::model::CharacterQuestionnaire;
 use eframe::egui;
 
-pub(super) fn show(ui: &mut egui::Ui, answers: &mut CharacterQuestionnaire) -> bool {
+pub(super) fn show(ui: &mut egui::Ui, answers: &mut CharacterQuestionnaire, open: bool) -> bool {
     let mut changed = false;
     ui.add_space(8.0);
-    egui::CollapsingHeader::new("Questionnaire").show(ui, |ui| {
+    egui::CollapsingHeader::new("Questionnaire").open(open.then_some(true)).show(ui, |ui| {
         for (label, prompt, answer) in [
             (
                 "Backstory",

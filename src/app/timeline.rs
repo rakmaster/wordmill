@@ -111,31 +111,40 @@ impl App {
     pub(super) fn timeline_list_ui(&mut self, ui: &mut egui::Ui) {
         let mut acts = Vec::new();
         if ui
-            .button("+ Event")
+            .button("+ Add moment")
             .on_hover_text("Add something that happens in the story but isn't a section, such as backstory or events offstage")
             .clicked()
         {
             acts.push(TlAct::AddEvent);
         }
         ui.separator();
+        let moments = entries(&self.book);
         let rows = section_rows(&self.book);
         let total = rows.iter().filter(|r| !r.2).count();
         let placed = rows.iter().filter(|r| r.3).count();
-        ui.weak(format!("On the timeline: {placed} of {total} sections"))
-            .on_hover_text("Tick a section to put it on the timeline");
-        ui.add_space(4.0);
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for (id, name, part, on) in rows {
-                if part {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(name).strong());
-                    continue;
-                }
-                let mut ticked = on;
-                if ui.checkbox(&mut ticked, name).changed() {
-                    acts.push(TlAct::Place(id, ticked));
+            for moment in &moments {
+                let label = if moment.title.trim().is_empty() { "(untitled moment)" } else { &moment.title };
+                if ui.selectable_label(self.timeline_sel == Some(moment.id), label).clicked() {
+                    acts.push(TlAct::Select(Some(moment.id)));
                 }
             }
+            if !moments.is_empty() {
+                ui.separator();
+            }
+            egui::CollapsingHeader::new(format!("Place sections ({placed} of {total})"))
+                .id_salt("timeline_placement").default_open(moments.is_empty()).show(ui, |ui| {
+                    for (id, name, part, on) in rows {
+                        if part {
+                            ui.label(egui::RichText::new(name).strong());
+                        } else {
+                            let mut ticked = on;
+                            if ui.checkbox(&mut ticked, name).changed() {
+                                acts.push(TlAct::Place(id, ticked));
+                            }
+                        }
+                    }
+                });
         });
         for a in acts {
             self.timeline_apply(a);
@@ -152,14 +161,14 @@ impl App {
         if list.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.weak(
-                    "Nothing on the timeline yet.\n\nTick sections in the list to place them in the order they happen,\nor add backstory and offstage events with + Event.",
+                    "Nothing on the timeline yet.\n\nTick sections in the list to place them in the order they happen,\nor add backstory and offstage events with Add moment.",
                 )
             });
             return;
         }
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            ui.label(egui::RichText::new("Timeline").size(18.0).strong());
+            Self::story_heading(ui, "Timeline");
             ui.weak("Earliest first, in the order things happen. Drag to rearrange.");
         });
         ui.separator();
@@ -292,12 +301,12 @@ impl App {
     ) -> Rect {
         let v = ui.visuals().clone();
         let accent = v.selection.stroke.color;
-        let fill = if e.section.is_some() { v.extreme_bg_color } else { v.extreme_bg_color.gamma_multiply(0.55) };
+        let fill = v.extreme_bg_color;
         let stroke = if selected { Stroke::new(1.5, accent) } else { v.widgets.noninteractive.bg_stroke };
         egui::Frame::new()
             .fill(fill)
             .stroke(stroke)
-            .corner_radius(6.0)
+            .corner_radius(10.0)
             .inner_margin(egui::Margin::symmetric(12, 9))
             .show(ui, |ui| ui.vertical(|ui| {
                 ui.set_width(CARD_W - 24.0);

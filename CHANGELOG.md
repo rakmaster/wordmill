@@ -12,6 +12,14 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-09
+
+### Changed
+
+- Cards, Characters, Background, Timeline, and Plot use the shared workspace styling and independently collapsible sidebars.
+- Character sheets have shortcuts to Questionnaire and Appearances. Background keeps its own formatting column, separate from Edit.
+- Timeline lists moments in chronological order in the sidebar, with section placement available below them. Plot keeps its section list alongside the plotline grid and Snowflake worksheet.
+
 ## [0.10.0] - 2026-12-09
 
 ### Changed
@@ -517,7 +525,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/rakmaster/wordmill/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/rakmaster/wordmill/compare/v0.9.6...v0.10.0
 [0.9.6]: https://github.com/rakmaster/wordmill/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/rakmaster/wordmill/compare/v0.9.4...v0.9.5

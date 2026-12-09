@@ -373,6 +373,8 @@ impl App {
     pub(super) fn writing_inspector(&mut self, ui: &mut egui::Ui, focus: bool) -> (Option<FormatCmd>, bool) {
         let visible = if focus {
             self.focus.as_ref().is_some_and(|view| view.inspector)
+        } else if self.side == Side::World {
+            self.background_inspector
         } else {
             self.edit_inspector
         };
@@ -401,6 +403,8 @@ impl App {
             if let Some(view) = &mut self.focus {
                 view.inspector = show;
             }
+        } else if self.side == Side::World {
+            self.background_inspector = show;
         } else {
             self.edit_inspector = show;
         }
@@ -418,12 +422,15 @@ impl App {
         let audio = self.side == Side::Text && self.tab == Tab::Audio;
         if self.side == Side::Text && !audio {
             self.manuscript_outline(ui, false);
+        } else if self.side == Side::Characters {
+            self.story_sidebar(ui, "Characters", Self::character_list_ui);
+        } else if self.side == Side::World {
+            self.story_sidebar(ui, "Background", Self::world_list_ui);
+        } else if self.side == Side::Timeline {
+            self.story_sidebar(ui, "Moments", Self::timeline_list_ui);
         } else {
             let mut actions = Vec::new();
             egui::Panel::left("outline").default_size(212.0).min_size(200.0).frame(Self::workspace_column(ui)).show(ui, |ui| match self.side {
-                Side::Characters => self.character_list_ui(ui),
-                Side::World => self.world_list_ui(ui),
-                Side::Timeline => self.timeline_list_ui(ui),
                 Side::Text => match self.audio_page {
                     AudioPage::Setup => {
                         let before = self.selected_char;
@@ -435,7 +442,7 @@ impl App {
                     AudioPage::Review => actions = self.outline_ui(ui, false),
                 },
                 Side::History => self.history_list_ui(ui),
-                Side::Cards | Side::Plot => unreachable!("board views use their own layout"),
+                _ => unreachable!("story views use their own sidebar"),
             });
             self.apply_outline_actions(ui.ctx(), actions);
         }

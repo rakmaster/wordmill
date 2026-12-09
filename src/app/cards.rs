@@ -140,15 +140,14 @@ impl App {
         // Read the drag before the outline runs: it ends drags on release.
         let dragged: Option<NodeId> = egui::DragAndDrop::payload::<NodeId>(ui.ctx()).map(|p| *p);
         let mut acts = Vec::new();
-        egui::Panel::left("outline")
-            .default_size(280.0)
-            .min_size(200.0)
-            .show(ui, |ui| acts = self.outline_ui(ui, false));
-        egui::Panel::top("cards_toolbar").show(ui, |ui| {
-            ui.horizontal(|ui| {
+        self.story_sidebar(ui, "Outline", |app, ui| acts = app.outline_ui(ui, false));
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(22.0)).show(ui, |ui| {
+            Self::story_heading(ui, "Chapter cards");
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
                 ui.weak("Card size");
                 for s in CardSize::ALL {
-                    if ui.selectable_label(self.card_size == s, s.label()).clicked() {
+                    if crate::theme::glass_button(ui, s.label(), self.card_size == s).clicked() {
                         self.card_size = s;
                     }
                 }
@@ -170,10 +169,8 @@ impl App {
                     }
                 });
             });
-        });
-        egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                ui.add_space(4.0);
+                ui.add_space(10.0);
                 self.cards_ui(ui, dragged, &mut acts);
             });
         });
@@ -285,7 +282,7 @@ impl App {
             p.set_opacity(0.35);
         }
         // The card itself.
-        p.rect_filled(rect, 2.0, v.extreme_bg_color);
+        p.rect_filled(rect, 10.0, v.extreme_bg_color);
         let border = if selected {
             Stroke::new(2.0, v.selection.stroke.color)
         } else if resp.hovered() && dragged.is_none() {
@@ -294,25 +291,26 @@ impl App {
             Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color)
         };
         let stripe = egui::Rect::from_min_size(rect.min, vec2(rect.width(), 4.0));
-        p.rect_filled(stripe, egui::CornerRadius { nw: 2, ne: 2, sw: 0, se: 0 }, self.stripe_color(c, &v));
+        p.rect_filled(stripe, egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 }, self.stripe_color(c, &v));
         // With plotlines, the stripe is shared out between them.
         if self.card_color_by == ColorBy::Plotlines && c.plot.len() > 1 {
             let w = rect.width() / c.plot.len() as f32;
             for (i, pl) in c.plot.iter().enumerate().skip(1) {
                 if let Some(col) = plot::plotline_color(&self.book, *pl) {
                     let seg = egui::Rect::from_min_size(rect.min + vec2(w * i as f32, 0.0), vec2(w, 4.0));
-                    let ne = if i + 1 == c.plot.len() { 2 } else { 0 };
+                    let ne = if i + 1 == c.plot.len() { 10 } else { 0 };
                     p.rect_filled(seg, egui::CornerRadius { nw: 0, ne, sw: 0, se: 0 }, col);
                 }
             }
         }
-        p.rect_stroke(rect, 2.0, border, egui::StrokeKind::Inside);
+        p.rect_stroke(rect, 10.0, border, egui::StrokeKind::Inside);
 
         let inner = rect.shrink2(vec2(10.0, 8.0));
         let mut y = inner.top() + 4.0;
         let title = if c.title.is_empty() { "(untitled)" } else { c.title.as_str() };
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
         let heading = if c.number.is_empty() { title.to_string() } else { format!("{} \u{b7} {title}", c.number) };
-        let head = p.layout(heading, FontId::proportional(13.5), v.strong_text_color(), inner.width());
+        let head = p.layout(heading, FontId::proportional(16.0), v.strong_text_color(), inner.width());
         let head_rows = 2;
         let head_h = head.rows.iter().take(head_rows).map(|r| r.height()).sum::<f32>();
         p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(inner.left(), y), egui::pos2(inner.right(), y + head_h)).intersect(rect))
@@ -341,6 +339,9 @@ impl App {
         // Footer: point of view, labels and words, in small grey type.
         let pov = self.book.pov_name(c.pov).map(|n| n.split_whitespace().next().unwrap_or(n).to_string());
         let mut parts = Vec::new();
+        if let Some(status) = c.status {
+            parts.push(status.label().to_owned());
+        }
         if let Some(n) = pov {
             parts.push(format!("POV {n}"));
         }
@@ -401,6 +402,59 @@ impl App {
 mod tests {
     use super::*;
     use crate::model::Book;
+
+    #[test]
+    fn dragging_cards_renumbers_chapters_and_preserves_timeline_after_reopen() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, None);
+        app.side = super::super::Side::Cards;
+        let first = app.book.roots[0].id;
+        app.book.roots[0].title = "First chapter".into();
+        let second = app.book.add_child(None, "Second chapter").unwrap();
+        let one = app.book.add_section_moment(first, None).unwrap();
+        let two = app.book.add_section_moment(second, None).unwrap();
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 820.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                app.workspace_navigation(ui);
+                app.cards_tab(ui);
+            });
+            output.textures_delta.clear();
+            output.platform_output.accesskit_update.unwrap()
+        };
+        let _ = frame(&mut app, vec![]);
+        let widgets = frame(&mut app, vec![]);
+        let card_point = |title, fraction| {
+            let bounds = widgets.nodes.iter().find_map(|(_, node)| {
+                (node.label() == Some(title)).then(|| node.bounds()).flatten()
+            }).unwrap();
+            egui::pos2((bounds.x0 + bounds.width() * fraction) as f32, ((bounds.y0 + bounds.y1) * 0.5) as f32)
+        };
+        let start = card_point("Second chapter", 0.5);
+        let end = card_point("First chapter", 0.25);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+        };
+        let _ = frame(&mut app, vec![egui::Event::PointerMoved(start), button(start, true)]);
+        let _ = frame(&mut app, vec![egui::Event::PointerMoved(start + vec2(-16.0, 0.0))]);
+        let _ = frame(&mut app, vec![egui::Event::PointerMoved(end)]);
+        let _ = frame(&mut app, vec![button(end, false)]);
+        assert_eq!(app.book.roots.iter().map(|node| node.id).collect::<Vec<_>>(), [second, first]);
+
+        let path = std::env::temp_dir().join(format!("wordmill-card-order-{}.novel", std::process::id()));
+        crate::model::write_book_file(&path, &app.book).unwrap();
+        let (reopened, _) = crate::model::read_book_file(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(reopened.chapter_numbers()[&second], "1");
+        assert_eq!(reopened.chapter_numbers()[&first], "2");
+        assert_eq!(reopened.timeline.iter().map(|moment| moment.id).collect::<Vec<_>>(), [one, two]);
+    }
 
     #[test]
     fn cards_group_under_parts_in_book_order() {

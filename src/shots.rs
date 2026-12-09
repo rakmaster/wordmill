@@ -24,10 +24,13 @@ pub enum Shot {
     History,
     Settings,
     Focus,
+    Cards,
+    Timeline,
+    Plot,
 }
 
 impl Shot {
-    pub const ALL: [Shot; 10] = [
+    pub const ALL: [Shot; 13] = [
         Shot::Edit,
         Shot::Format,
         Shot::FrontMatter,
@@ -38,6 +41,9 @@ impl Shot {
         Shot::History,
         Shot::Settings,
         Shot::Focus,
+        Shot::Cards,
+        Shot::Timeline,
+        Shot::Plot,
     ];
 
     pub fn file(self) -> &'static str {
@@ -52,6 +58,9 @@ impl Shot {
             Shot::History => "history",
             Shot::Settings => "settings",
             Shot::Focus => "focus",
+            Shot::Cards => "cards",
+            Shot::Timeline => "timeline",
+            Shot::Plot => "plot",
         }
     }
 }
@@ -288,6 +297,16 @@ pub fn sample_book() -> (Book, SampleIds) {
         printed: "\u{201C}What giants?\u{201D} asked Sancho Panza.".into(),
         spoken: "[confused] \u{201C}What\u{2026} giants?\u{201D} asked Sancho Panza.".into(),
     });
+
+    let windmills = b.add_plotline("Giants and windmills");
+    b.set_in_plotline(mills, windmills, true);
+    b.find_mut(mills).unwrap().plot.insert(windmills, "Sancho sees windmills. The knight sees giants.".into());
+    let quest = b.add_plotline("The knight's quest");
+    b.set_in_plotline(mills, quest, true);
+    b.find_mut(mills).unwrap().plot.insert(quest, "The first charge tests their resolve.".into());
+    b.add_event("The knight and his squire set out", None);
+    b.add_section_moment(mills, None);
+    b.timeline.last_mut().unwrap().when = "Before dawn".into();
 
     (b, SampleIds { mills, quixote, plain })
 }
