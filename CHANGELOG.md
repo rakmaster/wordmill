@@ -12,6 +12,12 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-08
+
+### Changed
+
+- The Format tab puts page thumbnails on the left and grouped book style controls on the right. Each panel has an inside close button and an edge tab to reopen it. Wordmill remembers both choices.
+
 ## [0.9.2] - 2026-12-08
 
 ### Changed
@@ -478,7 +484,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/rakmaster/wordmill/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/rakmaster/wordmill/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/rakmaster/wordmill/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/rakmaster/wordmill/compare/v0.8.5...v0.9.0

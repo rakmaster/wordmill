@@ -22,6 +22,7 @@ pub struct Settings {
     pub format_device: Device,
     pub format_text: TextSize,
     pub format_thumbnails: bool,
+    pub format_inspector: bool,
     pub pdf_size: PageSize,
     pub pdf_chapters_on_right: bool,
     /// The Settings window's last topic and the size of its content.
@@ -41,6 +42,7 @@ impl Default for Settings {
             format_device: Device::default(),
             format_text: TextSize::default(),
             format_thumbnails: true,
+            format_inspector: true,
             pdf_size: PageSize::default(),
             pdf_chapters_on_right: false,
             settings_topic: Topic::default(),
@@ -181,6 +183,7 @@ mod tests {
             format_device: Device::Tablet,
             format_text: TextSize::Large,
             format_thumbnails: false,
+            format_inspector: false,
             pdf_size: PageSize::Trim6x9,
             pdf_chapters_on_right: true,
             settings_topic: Topic::AudioService,
@@ -218,6 +221,7 @@ mod tests {
         let s = Settings::from_json(json);
         assert_eq!((s.font_size, s.manuscript_layout, s.theme, s.spellcheck), (18.0, false, Theme::Dark, false));
         assert_eq!(s.settings_topic, Topic::AudioService);
+        assert!(s.format_inspector, "the inspector is visible when upgrading");
         assert!(s.grammar, "grammar checking is on for people upgrading");
         assert!(s.grammar_off.is_empty());
     }
