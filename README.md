@@ -9,14 +9,17 @@ Grouped by where they live in the app. Each release's details are in [CHANGELOG.
 ### Writing
 
 - **Outline** — parts, chapters and scenes in a tree. Drag to rearrange, collapse what you aren't working on, and let chapter numbers follow. Mark sections as Chapter, Part, Front matter or Back matter; only chapters are numbered.
-- **Editor** — one section at a time, with bold, italic, underline, headings and lists. Manuscript layout (double-spaced, first-line indent) is optional.
+- **Editor** — one section at a time, with bold, italic, underline, headings and lists. Manuscript layout (double-spaced, first-line indent) is optional, and so is a **terminal editor**: monospace, 80 columns, single-spaced, with no animations.
+- **vi keys** — optional, in Settings → Editor. Normal, Insert and Visual modes with motions, operators, text objects (words, sentences, paragraphs, quotes, brackets), counts, registers, marks, macros, `.`, `/` search and `:w`, `:q`, `:s`. A paragraph is a line, `j`/`k` move by the rows on screen, and `(`/`)` move by sentence. The mode shows in the status bar.
 - **Front matter** — Cover, Title page and Copyright are pinned above every outline and aren't counted as words. The copyright page offers All rights reserved, Creative Commons, Public domain or your own text, and fills in the year, author, ISBN and edition.
-- **Spelling** — an offline dictionary that already knows your character and place names, with right-click suggestions, ignore, add to dictionary, and possessives (`Ragman's`, `Ragmans'`).
+- **Spelling** — checked when you save (or as you type, if you prefer), with an offline dictionary that already knows your character and place names, with right-click suggestions, ignore, add to dictionary, and possessives (`Ragman's`, `Ragmans'`).
 - **Grammar** — offline grammar and punctuation checking with [Harper](https://writewithharper.com), underlined in blue. Right-click for fixes, ignore an issue, or turn a check off. Tuned for fiction: style advice and checks that trip over dialogue are left out, and names are never flagged.
 - **Section status** — mark a section Draft, Revised or Done from its right-click menu or above its text. A small coloured dot shows it in the outline, and **Show:** at the top of the outline fades every section that isn’t that status.
 - **Point of view** — choose whose point of view a section is told from, from your Characters, beside its status or in its right-click menu. **Show:** filters the outline by POV too.
 - **Labels** — words of your own for sections, such as “flashback” or “battle”, ticked or added from “add labels” above the text or **Labels** in the right-click menu. **Show:** filters the outline by label too.
 - **Story bible** — facts on characters and Background entries (“eyes: grey”), **who’s here** to mark who is in a section even when unnamed, an **Appears in** list on each entry, and an **Appearances map** of everyone across the book that shows where someone goes missing.
+- **Connections** — what ties characters and Background entries together, as in a *Fiasco* set-up: a relationship, a need, an object or a location, each with a few words and notes. Each shows on the pages at both ends.
+- **Secrets** — what only some of the cast know: who knows it from the start, who learns it in which section, and where the reader finds out. A section shows what's learned in it.
 - **Story checks** — Edit → Check story… finds names spelled differently (“Sanco” for “Sancho”) and text that contradicts your facts (“blue eyes” when they’re grey). Each can be shown, fixed or marked not a mistake.
 - **Inline notes** — notes to yourself in the text, `[[like this]]`, from **Note** in the format bar or ⇧⌘N. They never print or export, aren’t counted as words or spell-checked, and the status bar lists them to jump to.
 - **Cards** — every section as an index card with its title, synopsis, POV, labels and words, grouped under its parts and striped by status or POV. Drag cards to reorder, double-click to open. Filters fade what doesn’t match rather than hiding it, here and in the outline.
@@ -65,7 +68,7 @@ Grouped by where they live in the app. Each release's details are in [CHANGELOG.
 ### The app
 
 - **Layout** — an icon rail opens Text, Cards, Characters, Background, Timeline, Plot and Versions. Text contains Edit, Format and Audio tabs. Formatting lives in the right-hand column, with chevrons for collapsing and reopening columns.
-- **Look** — warm paper panels, a white page and rust highlights, matching wordmill.app, with a warm charcoal dark mode. Choose light, dark or the system setting in Settings → Appearance.
+- **Look** — warm paper panels, a white page and rust highlights, matching wordmill.app, with a warm charcoal dark mode. Choose light, dark or the system setting in Settings → Appearance, and lower **Window opacity** to see your desktop through the window.
 - **Settings** — topics on the left (Editor, Grammar, Appearance, Manuscripts, Export, Audio service, Updates) with a search box, and each topic's settings on the right. Everything saves as soon as it changes and is remembered between launches.
 - **Menus** — native File, Edit and Settings… (⌘,) menus on macOS; in-window menus elsewhere.
 - **Icon** — a windmill wheel; a layered Liquid Glass icon on macOS 26 that follows the system icon style. `scripts/build-icon.sh` redraws it.
@@ -127,6 +130,8 @@ To release:
 | ⌘, (macOS) | Settings |
 | Shift+Enter / Enter | Previous / next find match |
 
+With **vi keys** on, the text takes vi's keys instead of typing them, except ⌘/Ctrl shortcuts. Ctrl+R in Normal mode is redo, not Find & Replace (⌘R on macOS is unaffected). In focus mode, Esc in Normal mode leaves.
+
 ## Project layout
 
 ```
@@ -136,6 +141,7 @@ src/
   audio.rs       dialogue attribution and ElevenLabs audio-script export
   elevenlabs.rs  API key storage, voice list, sample playback, audio generation
   editor.rs      manuscript editor widget and formatting commands
+  vi.rs          vi keys for the editor, as a state machine on plain text
   model.rs       book/document data model, front matter and book style
   pages.rs       ebook pagination and page drawing for the Format tab
   manuscript.rs  the book as headings, paragraphs and breaks, shared by the exports
@@ -171,7 +177,7 @@ assets/
 
 A `.novel` file is a UTF-8 JSON object. Its `roots` array stores the outline in order. Each section has an ID, title, text body, and an optional `children` array. Other top-level fields store book metadata, characters, background entries, formatting, and planning data. References between records use numeric IDs. The `next_id` field tracks the next available ID.
 
-Current saves use `format_version: 15`. Files without the field are treated as version 1. The reader supplies defaults for fields absent in older books and converts legacy matter sections to front or back matter when reading formats before version 11. Books from a newer format open with a warning and require a new filename to save, preserving the original.
+Current saves use `format_version: 16`. Files without the field are treated as version 1. The reader supplies defaults for fields absent in older books and converts legacy matter sections to front or back matter when reading formats before version 11. Books from a newer format open with a warning and require a new filename to save, preserving the original.
 
 Manual save and autosave share the same file writer. It writes to a sibling temporary file before replacing the saved book. The format version changes when new serialized data would be lost by an older Wordmill. See [the changelog](CHANGELOG.md) for the versions that introduced those fields.
 
@@ -191,7 +197,8 @@ Manual save and autosave share the same file writer. It writes to a sibling temp
 | 12 | 0.7.1 | Plotlines and section notes |
 | 13 | 0.7.2 | Timeline |
 | 14 | 0.7.3 | Snowflake worksheet |
-| 15 | 0.7.4 through 0.8.2 | Character questionnaires and long-book autosave |
+| 15 | 0.7.4 through 0.10.2 | Character questionnaires and long-book autosave |
+| 16 | 0.11.0 | Connections and secrets |
 
 Tag ranges refer to published versions that share the same format. The
 compatibility suite uses representative data for each format.

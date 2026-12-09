@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use super::{App, AudioPage, Connection, GenConfirm, GenJob, GenState, Side, Tab, fmt_thousands};
+#[cfg(not(target_os = "macos"))]
+use super::webbrowser_open;
 
 impl App {
     /// One-line ElevenLabs connection status. `short` is for Audio Setup,
@@ -1640,7 +1642,7 @@ mod workspace_tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         let (book, ids) = crate::shots::sample_book();
         app.book = book;
         let path = std::env::temp_dir().join(format!("wordmill-audio-review-{}.novel", std::process::id()));

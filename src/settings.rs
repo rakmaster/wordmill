@@ -19,6 +19,14 @@ pub struct Settings {
     pub grammar: bool,
     /// Grammar rules the author turned off, by Harper's name for them.
     pub grammar_off: Vec<String>,
+    /// When spelling and grammar are checked: as you type, or when you save.
+    pub check_on: CheckOn,
+    /// The editor as a console: monospace, 80 columns, no animations.
+    pub terminal: bool,
+    /// vi keys in the editor.
+    pub vi: bool,
+    /// How opaque the window's background is, from 0.3 to 1. Text stays solid.
+    pub opacity: f32,
     pub format_device: Device,
     pub format_text: TextSize,
     pub format_thumbnails: bool,
@@ -39,6 +47,10 @@ impl Default for Settings {
             spellcheck: true,
             grammar: true,
             grammar_off: Vec::new(),
+            check_on: CheckOn::Save,
+            terminal: false,
+            vi: false,
+            opacity: 1.0,
             format_device: Device::default(),
             format_text: TextSize::default(),
             format_thumbnails: true,
@@ -50,6 +62,18 @@ impl Default for Settings {
         }
     }
 }
+
+/// When spelling and grammar are checked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CheckOn {
+    Typing,
+    #[default]
+    Save,
+}
+
+/// The lowest window opacity: below this the text is hard to read.
+pub const MIN_OPACITY: f32 = 0.3;
 
 /// A page of the Settings window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,9 +108,9 @@ impl Topic {
     /// Words a search for this topic's settings might use.
     pub fn keywords(self) -> &'static str {
         match self {
-            Topic::Editor => "font size text manuscript layout double spacing indent spelling spellcheck dictionary",
+            Topic::Editor => "font size text manuscript layout double spacing indent spelling spellcheck dictionary save terminal console monospace vi vim modal keys keybindings",
             Topic::Grammar => "grammar checking harper checks rules punctuation underline blue",
-            Topic::Appearance => "theme dark light system colors mode",
+            Topic::Appearance => "theme dark light system colors mode opacity transparent transparency see-through",
             Topic::Manuscripts => "contact title page legal name pen name address phone email word odt agent",
             Topic::Export => "pdf page size trim print letter a4 chapters right-hand",
             Topic::AudioService => "audio elevenlabs api key voices connection audiobook",
@@ -143,6 +167,7 @@ impl Settings {
             s.font_size = Settings::default().font_size;
         }
         s.font_size = s.font_size.clamp(12.0, 36.0);
+        s.opacity = if s.opacity.is_finite() { s.opacity.clamp(MIN_OPACITY, 1.0) } else { 1.0 };
         let [w, h] = s.settings_size;
         s.settings_size = if w.is_finite() && h.is_finite() {
             [w.clamp(560.0, 2400.0), h.clamp(360.0, 1600.0)]
@@ -180,6 +205,10 @@ mod tests {
             spellcheck: false,
             grammar: false,
             grammar_off: vec!["RepeatedWords".into()],
+            check_on: CheckOn::Typing,
+            terminal: true,
+            vi: true,
+            opacity: 0.8,
             format_device: Device::Tablet,
             format_text: TextSize::Large,
             format_thumbnails: false,
@@ -200,6 +229,9 @@ mod tests {
         assert!(Topic::Export.matches(""));
         assert!(Topic::Grammar.matches("punctuation"));
         assert!(!Topic::Appearance.matches("pdf"));
+        assert!(Topic::Appearance.matches("transparent"));
+        assert!(Topic::Editor.matches("terminal"));
+        assert!(Topic::Editor.matches("vim"));
         assert!(Topic::ALL.iter().all(|t| t.matches(t.title())));
     }
 
@@ -224,6 +256,8 @@ mod tests {
         assert!(s.format_inspector, "the inspector is visible when upgrading");
         assert!(s.grammar, "grammar checking is on for people upgrading");
         assert!(s.grammar_off.is_empty());
+        assert_eq!((s.check_on, s.terminal, s.opacity), (CheckOn::Save, false, 1.0));
+        assert!(!s.vi);
     }
 
     #[test]
@@ -233,6 +267,8 @@ mod tests {
         assert_eq!(s.theme, Theme::Light);
         assert!(s.manuscript_layout && s.spellcheck);
         assert_eq!(Settings::from_json("not json"), Settings::default());
+        assert_eq!(Settings::from_json(r#"{"opacity": 0.05}"#).opacity, MIN_OPACITY);
+        assert_eq!(Settings::from_json(r#"{"opacity": 7}"#).opacity, 1.0);
         assert_eq!(Settings::from_json(r#"{"theme": "sepia"}"#), Settings::default());
     }
 }
