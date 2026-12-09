@@ -243,90 +243,95 @@ impl App {
         let Some(e) = book.find_world_mut(id) else { return };
 
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.push_id(id, |ui| {
-                ui.set_max_width(ui.available_width().min(780.0));
-                let mut changed = false;
-                ui.label(egui::RichText::new("Category").weak().small());
-                ui.horizontal(|ui| {
-                    let r = ui.add(egui::TextEdit::singleline(&mut e.category).desired_width(ui.available_width() - 90.0));
-                    if r.has_focus() {
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| ui.push_id(id, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.add_space(18.0);
+                Self::story_heading(ui, if e.name.trim().is_empty() { "(untitled entry)" } else { &e.name });
+                ui.add_space(10.0);
+                Self::story_sheet(ui).show(ui, |ui| {
+                    let mut changed = false;
+                    ui.label(egui::RichText::new("Category").weak().small());
+                    ui.horizontal(|ui| {
+                        let r = ui.add(egui::TextEdit::singleline(&mut e.category).desired_width(ui.available_width() - 90.0));
+                        if r.has_focus() {
+                            *fmt_focus = None;
+                        }
+                        changed |= r.changed();
+                        ui.menu_button("Pick\u{2026} \u{25be}", |ui| {
+                            for s in &suggestions {
+                                if ui.button(s).clicked() {
+                                    e.category = s.clone();
+                                    changed = true;
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+                    for (label, text, hint) in [
+                        ("Name", &mut e.name, ""),
+                        ("Other names (comma-separated; also counted as mentions)", &mut e.aliases, "e.g. regional names, nicknames"),
+                    ] {
+                        ui.label(egui::RichText::new(label).weak().small());
+                        let r = ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY));
+                        if r.has_focus() {
+                            *fmt_focus = None;
+                        }
+                        changed |= r.changed();
+                    }
+                    ui.add_space(4.0);
+                    changed |= bible::facts_ui(ui, &mut e.facts);
+                    let prompt = crate::templates::hint_for(&e.category).unwrap_or("");
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("Description").weak().small());
+                    let description_id = egui::Id::unique(("world-description", id));
+                    if let Some((_, cmd)) = fmt.take_if(|(target, _)| *target == description_id) {
+                        changed |= editor::apply_format(ui, description_id, &mut e.description, cmd);
+                    }
+                    let description = editor::styled_multiline(
+                        ui,
+                        description_id,
+                        &mut e.description,
+                        *font_size,
+                        12,
+                        prompt,
+                    );
+                    if description.has_focus() {
+                        *fmt_focus = Some(description_id);
+                    }
+                    changed |= description.changed();
+
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("Notes").weak().small());
+                    let notes = ui.add(
+                        egui::TextEdit::multiline(&mut e.notes)
+                            .lock_focus(true)
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    );
+                    if notes.has_focus() {
                         *fmt_focus = None;
                     }
-                    changed |= r.changed();
-                    ui.menu_button("Pick\u{2026} \u{25be}", |ui| {
-                        for s in &suggestions {
-                            if ui.button(s).clicked() {
-                                e.category = s.clone();
-                                changed = true;
-                                ui.close();
-                            }
+                    changed |= notes.changed();
+                    *dirty |= changed;
+
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Find in text").clicked() {
+                            find_it = Some(e.name.clone());
+                        }
+                        if ui.button("Delete entry").clicked() {
+                            delete = true;
                         }
                     });
+                    ui.separator();
+                    jump = bible::appearances_ui(
+                        ui,
+                        &apps,
+                        &section_labels,
+                        "Not in the manuscript yet. Add other names if the text uses them, or mark sections it's in from the row above the text.",
+                    );
                 });
-                for (label, text, hint) in [
-                    ("Name", &mut e.name, ""),
-                    ("Other names (comma-separated; also counted as mentions)", &mut e.aliases, "e.g. regional names, nicknames"),
-                ] {
-                    ui.label(egui::RichText::new(label).weak().small());
-                    let r = ui.add(egui::TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY));
-                    if r.has_focus() {
-                        *fmt_focus = None;
-                    }
-                    changed |= r.changed();
-                }
-                ui.add_space(4.0);
-                changed |= bible::facts_ui(ui, &mut e.facts);
-                let prompt = crate::templates::hint_for(&e.category).unwrap_or("");
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new("Description").weak().small());
-                let description_id = egui::Id::unique(("world-description", id));
-                if let Some((_, cmd)) = fmt.take_if(|(target, _)| *target == description_id) {
-                    changed |= editor::apply_format(ui, description_id, &mut e.description, cmd);
-                }
-                let description = editor::styled_multiline(
-                    ui,
-                    description_id,
-                    &mut e.description,
-                    *font_size,
-                    12,
-                    prompt,
-                );
-                if description.has_focus() {
-                    *fmt_focus = Some(description_id);
-                }
-                changed |= description.changed();
-
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new("Notes").weak().small());
-                let notes = ui.add(
-                    egui::TextEdit::multiline(&mut e.notes)
-                        .lock_focus(true)
-                        .desired_rows(5)
-                        .desired_width(f32::INFINITY),
-                );
-                if notes.has_focus() {
-                    *fmt_focus = None;
-                }
-                changed |= notes.changed();
-                *dirty |= changed;
-
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Find in text").clicked() {
-                        find_it = Some(e.name.clone());
-                    }
-                    if ui.button("Delete entry").clicked() {
-                        delete = true;
-                    }
-                });
-                ui.separator();
-                jump = bible::appearances_ui(
-                    ui,
-                    &apps,
-                    &section_labels,
-                    "Not in the manuscript yet. Add other names if the text uses them, or mark sections it's in from the row above the text.",
-                );
-            });
+            }));
         });
 
         if let Some(j) = jump {
@@ -434,113 +439,128 @@ impl App {
         let Some(c) = book.find_character_mut(id) else { return };
 
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.push_id(id, |ui| {
-                ui.set_max_width(ui.available_width().min(780.0));
-                let mut changed = false;
-                let portrait = |ui: &mut egui::Ui| {
-                    let size = vec2(128.0, 128.0);
-                    match &tex {
-                        Some(t) => {
-                            ui.add(egui::Image::new(t).max_size(size).corner_radius(6.0));
+            egui::Frame::NONE.inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| ui.push_id(id, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.add_space(18.0);
+                Self::story_heading(ui, if c.name.trim().is_empty() { "(unnamed character)" } else { &c.name });
+                let (questionnaire, appearances) = ui.horizontal(|ui| {
+                    (crate::theme::glass_button(ui, "Questionnaire", false).clicked(),
+                     crate::theme::glass_button(ui, "Appearances", false).clicked())
+                }).inner;
+                ui.add_space(10.0);
+                Self::story_sheet(ui).show(ui, |ui| {
+                    let mut changed = false;
+                    let portrait = |ui: &mut egui::Ui| {
+                        let size = vec2(128.0, 128.0);
+                        match &tex {
+                            Some(t) => {
+                                ui.add(egui::Image::new(t).max_size(size).corner_radius(6.0));
+                            }
+                            None => {
+                                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                                let color = if hovering_file {
+                                    ui.visuals().selection.stroke.color
+                                } else {
+                                    ui.visuals().weak_text_color()
+                                };
+                                ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.5, color), egui::StrokeKind::Inside);
+                                ui.painter().text(
+                                    rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    "Drop a JPG or PNG\nportrait here",
+                                    FontId::proportional(13.0),
+                                    color,
+                                );
+                            }
                         }
-                        None => {
-                            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                            let color = if hovering_file {
-                                ui.visuals().selection.stroke.color
-                            } else {
-                                ui.visuals().weak_text_color()
-                            };
-                            ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.5, color), egui::StrokeKind::Inside);
-                            ui.painter().text(
-                                rect.center(),
-                                Align2::CENTER_CENTER,
-                                "Drop a JPG or PNG\nportrait here",
-                                FontId::proportional(13.0),
-                                color,
-                            );
+                        choose_image = ui.button("Choose image\u{2026}").clicked();
+                        if tex.is_some() {
+                            remove_image = ui.button("Remove image").clicked();
                         }
-                    }
-                    choose_image = ui.button("Choose image\u{2026}").clicked();
-                    if tex.is_some() {
-                        remove_image = ui.button("Remove image").clicked();
-                    }
-                };
-                let identity = |ui: &mut egui::Ui| {
-                    for (label, text) in [
-                        ("Name", &mut c.name),
-                        ("Aliases / nicknames", &mut c.aliases),
-                        ("Role", &mut c.role),
-                    ] {
-                        let caption = ui.label(egui::RichText::new(label).weak().small());
-                        let mut field = egui::TextEdit::singleline(text).desired_width(f32::INFINITY);
-                        if label == "Aliases / nicknames" {
-                            field = field.hint_text("Comma-separated");
+                    };
+                    let identity = |ui: &mut egui::Ui| {
+                        for (label, text) in [
+                            ("Name", &mut c.name),
+                            ("Aliases / nicknames", &mut c.aliases),
+                            ("Role", &mut c.role),
+                        ] {
+                            let caption = ui.label(egui::RichText::new(label).weak().small());
+                            let mut field = egui::TextEdit::singleline(text).desired_width(f32::INFINITY);
+                            if label == "Aliases / nicknames" {
+                                field = field.hint_text("Comma-separated");
+                            }
+                            let response = ui.add(field).labelled_by(caption.id);
+                            changed |= response.changed();
+                            if label == "Aliases / nicknames" {
+                                response.on_hover_text("Aliases also count as mentions.");
+                            }
                         }
-                        let response = ui.add(field).labelled_by(caption.id);
-                        changed |= response.changed();
-                        if label == "Aliases / nicknames" {
-                            response.on_hover_text("Aliases also count as mentions.");
-                        }
-                    }
-                };
-                if ui.available_width() >= 350.0 {
-                    ui.horizontal_top(|ui| {
+                    };
+                    if ui.available_width() >= 350.0 {
+                        ui.horizontal_top(|ui| {
+                            ui.vertical(portrait);
+                            ui.add_space(12.0);
+                            ui.vertical(identity);
+                        });
+                    } else {
                         ui.vertical(portrait);
-                        ui.add_space(12.0);
+                        ui.add_space(6.0);
                         ui.vertical(identity);
-                    });
-                } else {
-                    ui.vertical(portrait);
-                    ui.add_space(6.0);
-                    ui.vertical(identity);
-                }
-                ui.add_space(4.0);
-                changed |= bible::facts_ui(ui, &mut c.facts);
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new("Voice direction (audio export, e.g. gravelly, low, slow)").weak().small());
-                changed |= ui
-                    .add(egui::TextEdit::singleline(&mut c.voice_direction).desired_width(f32::INFINITY))
-                    .changed();
-                ui.label(egui::RichText::new("ElevenLabs voice ID (full-cast audio export)").weak().small());
-                changed |= ui
-                    .add(egui::TextEdit::singleline(&mut c.voice_id).desired_width(f32::INFINITY))
-                    .changed();
-                for (label, text, rows) in [
-                    ("Description", &mut c.description, 5),
-                    ("Synopsis / arc", &mut c.synopsis, 5),
-                    ("Notes", &mut c.notes, 4),
-                ] {
+                    }
                     ui.add_space(4.0);
-                    ui.label(egui::RichText::new(label).weak().small());
+                    changed |= bible::facts_ui(ui, &mut c.facts);
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("Voice direction (audio export, e.g. gravelly, low, slow)").weak().small());
                     changed |= ui
-                        .add(
-                            egui::TextEdit::multiline(text)
-                                .lock_focus(true)
-                                .desired_rows(rows)
-                                .desired_width(f32::INFINITY),
-                        )
+                        .add(egui::TextEdit::singleline(&mut c.voice_direction).desired_width(f32::INFINITY))
                         .changed();
-                }
-                changed |= questionnaire::show(ui, &mut c.questionnaire);
-                *dirty |= changed;
+                    ui.label(egui::RichText::new("ElevenLabs voice ID (full-cast audio export)").weak().small());
+                    changed |= ui
+                        .add(egui::TextEdit::singleline(&mut c.voice_id).desired_width(f32::INFINITY))
+                        .changed();
+                    for (label, text, rows) in [
+                        ("Description", &mut c.description, 5),
+                        ("Synopsis / arc", &mut c.synopsis, 5),
+                        ("Notes", &mut c.notes, 4),
+                    ] {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(label).weak().small());
+                        changed |= ui
+                            .add(
+                                egui::TextEdit::multiline(text)
+                                    .lock_focus(true)
+                                    .desired_rows(rows)
+                                    .desired_width(f32::INFINITY),
+                            )
+                            .changed();
+                    }
+                    if questionnaire {
+                        ui.scroll_to_cursor(Some(egui::Align::TOP));
+                    }
+                    changed |= questionnaire::show(ui, &mut c.questionnaire, questionnaire);
+                    *dirty |= changed;
 
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Find in text").clicked() {
-                        find_it = Some(c.name.clone());
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Find in text").clicked() {
+                            find_it = Some(c.name.clone());
+                        }
+                        if ui.button("Delete character").clicked() {
+                            delete = true;
+                        }
+                    });
+                    ui.separator();
+                    if appearances {
+                        ui.scroll_to_cursor(Some(egui::Align::TOP));
                     }
-                    if ui.button("Delete character").clicked() {
-                        delete = true;
-                    }
+                    jump = bible::appearances_ui(
+                        ui,
+                        &apps,
+                        &section_labels,
+                        "Not mentioned yet. Add nicknames under Aliases if the text uses them, or mark sections they're in from the row above the text.",
+                    );
                 });
-                ui.separator();
-                jump = bible::appearances_ui(
-                    ui,
-                    &apps,
-                    &section_labels,
-                    "Not mentioned yet. Add nicknames under Aliases if the text uses them, or mark sections they're in from the row above the text.",
-                );
-            });
+            }));
         });
 
         if choose_image

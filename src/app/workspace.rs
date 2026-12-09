@@ -41,6 +41,31 @@ impl App {
             .inner_margin(egui::Margin::symmetric(15, 8))
     }
 
+    pub(super) fn story_sidebar(&mut self, ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut Self, &mut egui::Ui)) {
+        let view = self.side;
+        let mut open = self.story_columns[view as usize];
+        if open {
+            egui::Panel::left(("story_sidebar", view)).default_size(212.0).min_size(200.0)
+                .frame(Self::workspace_column(ui)).show(ui, |ui| {
+                    open = !Self::format_panel_header(ui, title, "‹", &format!("Hide {title}"));
+                    ui.separator();
+                    content(self, ui);
+                });
+        } else {
+            open = Self::collapsed_column(ui, egui::Panel::left(("story_sidebar_closed", view)), "›", &format!("Show {title}"));
+        }
+        self.story_columns[view as usize] = open;
+    }
+
+    pub(super) fn story_heading(ui: &mut egui::Ui, title: &str) {
+        ui.label(egui::RichText::new(title).size(22.0).strong());
+    }
+
+    pub(super) fn story_sheet(ui: &egui::Ui) -> egui::Frame {
+        egui::Frame::NONE.fill(ui.visuals().extreme_bg_color).corner_radius(10.0)
+            .inner_margin(egui::Margin::symmetric(20, 16))
+    }
+
     pub(super) fn workspace_title(ui: &egui::Ui, row: egui::Rect, title: &str, view: &str) {
         let (available, _) = row.split_left_right_at_fraction(0.33);
         let painter = ui.painter().with_clip_rect(available);

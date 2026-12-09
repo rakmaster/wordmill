@@ -153,7 +153,7 @@ enum Connection {
 }
 
 /// Views on the workspace rail.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 enum Side {
     Text,
     Cards,
@@ -310,6 +310,8 @@ pub struct App {
     format_device: pages::Device,
     format_text: pages::TextSize,
     format_cache: Option<(u64, Arc<pages::Layout>)>,
+    story_columns: [bool; Side::ALL.len()],
+    background_inspector: bool,
     edit_outline: bool,
     edit_inspector: bool,
     format_thumbs: bool,
@@ -504,6 +506,8 @@ impl App {
             format_device: pages::Device::default(),
             format_text: pages::TextSize::default(),
             format_cache: None,
+            story_columns: [true; Side::ALL.len()],
+            background_inspector: true,
             edit_outline: true,
             edit_inspector: true,
             format_thumbs: true,

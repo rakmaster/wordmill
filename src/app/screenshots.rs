@@ -68,6 +68,9 @@ impl App {
             Shot::History => self.side = Side::History,
             Shot::Settings => self.open_settings(crate::settings::Topic::Editor),
             Shot::Focus => self.focus = Some(focus::Focus::for_screenshot()),
+            Shot::Cards => self.side = Side::Cards,
+            Shot::Timeline => self.side = Side::Timeline,
+            Shot::Plot => self.side = Side::Plot,
         }
     }
 

@@ -142,11 +142,15 @@ impl App {
         let descriptions: HashMap<NodeId, String> =
             self.book.plotlines.iter().map(|p| (p.id, p.description.clone())).collect();
         let mut view = self.plot_view;
-        egui::Panel::top("plot_toolbar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut view, PlotView::Plotlines, "Plotlines");
-                ui.selectable_value(&mut view, PlotView::Snowflake, "Snowflake")
-                    .on_hover_text("Plan the book step by step, from one sentence to a list of scenes");
+        self.story_sidebar(ui, "Sections", |app, ui| outline.extend(app.outline_ui(ui, false)));
+        egui::Panel::top("plot_toolbar").frame(egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(egui::Margin::symmetric(22, 10))).show(ui, |ui| {
+            Self::story_heading(ui, "Plot");
+            ui.horizontal_wrapped(|ui| {
+                for (destination, label) in [(PlotView::Plotlines, "Plotlines"), (PlotView::Snowflake, "Snowflake")] {
+                    if crate::theme::glass_button(ui, label, view == destination).clicked() {
+                        view = destination;
+                    }
+                }
                 ui.separator();
                 if view == PlotView::Snowflake {
                     return;
@@ -154,47 +158,52 @@ impl App {
                 if let Some(f) = self.outline_filter_ui(ui) {
                     outline.push(OutlineAction::Filter(f));
                 }
-                self.match_note(ui);
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("+ Plotline").on_hover_text("Add a plotline: a thread of the story").clicked() {
-                        acts.push(PlotAct::Add);
-                    }
-                });
+                if ui.button("+ Plotline").on_hover_text("Add a plotline: a thread of the story").clicked() {
+                    acts.push(PlotAct::Add);
+                }
             });
+            if view == PlotView::Plotlines {
+                self.match_note(ui);
+            }
         });
         if view != self.plot_view {
             self.plot_view = view;
         }
         if view == PlotView::Snowflake {
+            for action in outline {
+                self.apply(action);
+            }
             self.snowflake_ui(ui);
             return;
         }
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(22.0)).show(ui, |ui| {
             if choices.is_empty() {
                 Self::plot_empty(ui, &mut acts);
                 return;
             }
-            let rows = grid_rows(&self.book, &self.outline_filter);
-            let width = LABEL_W + COL_W * choices.len() as f32 + 8.0;
-            // The plotline names stay put while the grid scrolls down under them.
-            egui::ScrollArea::horizontal()
-                .id_salt("plot_head")
-                .horizontal_scroll_offset(self.plot_scroll_x)
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .scroll_source(egui::scroll_area::ScrollSource::NONE)
-                .show(ui, |ui| self.plot_header(ui, width, &choices, &counts, &descriptions, &mut acts));
-            ui.separator();
-            let out = egui::ScrollArea::both().id_salt("plot_body").auto_shrink(false).show(ui, |ui| {
-                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                for row in &rows {
-                    self.plot_row(ui, row, width, &choices, &mut outline, &mut acts);
+            Self::story_sheet(ui).show(ui, |ui| {
+                let rows = grid_rows(&self.book, &self.outline_filter);
+                let width = LABEL_W + COL_W * choices.len() as f32 + 8.0;
+                // The plotline names stay put while the grid scrolls down under them.
+                egui::ScrollArea::horizontal()
+                    .id_salt("plot_head")
+                    .horizontal_scroll_offset(self.plot_scroll_x)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .scroll_source(egui::scroll_area::ScrollSource::NONE)
+                    .show(ui, |ui| self.plot_header(ui, width, &choices, &counts, &descriptions, &mut acts));
+                ui.separator();
+                let out = egui::ScrollArea::both().id_salt("plot_body").auto_shrink(false).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                    for row in &rows {
+                        self.plot_row(ui, row, width, &choices, &mut outline, &mut acts);
+                    }
+                    ui.add_space(24.0);
+                });
+                if (out.state.clamped_offset().x - self.plot_scroll_x).abs() > 0.5 {
+                    self.plot_scroll_x = out.state.clamped_offset().x;
+                    ui.ctx().request_repaint();
                 }
-                ui.add_space(24.0);
             });
-            if (out.state.clamped_offset().x - self.plot_scroll_x).abs() > 0.5 {
-                self.plot_scroll_x = out.state.clamped_offset().x;
-                ui.ctx().request_repaint();
-            }
         });
         for a in outline {
             self.apply(a);
