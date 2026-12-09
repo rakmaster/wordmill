@@ -20,10 +20,10 @@ Grouped by where they live in the app. Each release's details are in [CHANGELOG.
 - **Story checks** — Edit → Check story… finds names spelled differently (“Sanco” for “Sancho”) and text that contradicts your facts (“blue eyes” when they’re grey). Each can be shown, fixed or marked not a mistake.
 - **Inline notes** — notes to yourself in the text, `[[like this]]`, from **Note** in the format bar or ⇧⌘N. They never print or export, aren’t counted as words or spell-checked, and the status bar lists them to jump to.
 - **Cards** — every section as an index card with its title, synopsis, POV, labels and words, grouped under its parts and striped by status or POV. Drag cards to reorder, double-click to open. Filters fade what doesn’t match rather than hiding it, here and in the outline.
-- **Plotlines** — name your story’s threads and mark which sections move each one forward. The **Plot** tab shows them as a grid, sections down the side and plotlines across, with a short note in each cell. Coloured bars in the outline and stripes on cards show them too, and **Show:** filters by plotline.
+- **Plotlines** — name your story’s threads and mark which sections move each one forward. The **Plot** view shows them as a grid, sections down the side and plotlines across, with a short note in each cell. Coloured bars in the outline and stripes on cards show them too, and **Show:** filters by plotline.
 - **Timeline** — the story in the order things happen, apart from the order it’s told. Tick sections to place them, add backstory and offstage events, give each a “when” in your own words (“Day 3, dawn”), and drag them into order.
 - **Snowflake worksheet** — plan the book in ten steps, from one sentence to a paragraph, a page and four pages, then characters and scenes. The character and scene steps fill in your Characters entries and outline, so nothing is typed twice.
-- **Focus mode** — the current section alone, full screen, with its title and synopsis pinned at the top: no outline, rail, toolbars or status bar. ⇧⌘F or View → Focus mode goes in and out, and Esc also leaves.
+- **Focus View** — write full screen with the section title and synopsis pinned at the top. The outline and formatting columns start collapsed and can open independently. Use Focus View, ⇧⌘F or View → Focus mode to enter, and Exit Focus View or Esc to leave.
 - **Book length target** — optional. Click the word count in the status bar to set one, and it shows how far along the book is (“42,000 words · 52% of 80,000”). Off until you set it, with no streaks or nagging.
 - **Target date** — optional, once a target is set. Pick a date from the calendar and Wordmill estimates a daily pace (“about 670 words a day would reach 80,000 by Mar 31”). It's a guide, not a quota.
 - **Writing log** — optional, in the same place. It notes the words you add and remove each day, so revision days count too, and shows only the days you worked: no streaks, no gaps, no reminders.
@@ -64,7 +64,7 @@ Grouped by where they live in the app. Each release's details are in [CHANGELOG.
 
 ### The app
 
-- **Layout** — Edit and Format tabs; an icon rail on the left of Edit for Text, Characters, Background, Audio and History.
+- **Layout** — an icon rail opens Text, Cards, Characters, Background, Timeline, Plot and Versions. Text contains Edit, Format and Audio tabs. Formatting lives in the right-hand column, with chevrons for collapsing and reopening columns.
 - **Look** — warm paper panels, a white page and rust highlights, matching wordmill.app, with a warm charcoal dark mode. Choose light, dark or the system setting in Settings → Appearance.
 - **Settings** — topics on the left (Editor, Grammar, Appearance, Manuscripts, Export, Audio service, Updates) with a search box, and each topic's settings on the right. Everything saves as soon as it changes and is remembered between launches.
 - **Menus** — native File, Edit and Settings… (⌘,) menus on macOS; in-window menus elsewhere.

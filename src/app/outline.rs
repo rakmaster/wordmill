@@ -168,26 +168,25 @@ impl App {
         let front = if pinned { self.front } else { None };
         let sel = if front.is_some() { None } else { self.selected };
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
             if ui.button("+ Section").on_hover_text("Add top-level section").clicked() {
                 acts.push(OutlineAction::AddRoot);
             }
-            ui.add_enabled_ui(sel.is_some(), |ui| {
-                let id = sel.unwrap_or(0);
-                if ui.button("+ Sub").on_hover_text("Add sub-section").clicked() {
-                    acts.push(OutlineAction::AddChild(id));
-                }
-            });
+            if ui.add_enabled(sel.is_some(), egui::Button::new("+ Sub"))
+                .on_hover_text("Add sub-section").clicked()
+                && let Some(id) = sel
+            {
+                acts.push(OutlineAction::AddChild(id));
+            }
             if let Some(f) = self.outline_filter_ui(ui) {
                 acts.push(OutlineAction::Filter(f));
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_enabled_ui(sel.is_some(), |ui| {
-                    let id = sel.unwrap_or(0);
-                    if ui.button("🗑").on_hover_text("Delete section").clicked() {
-                        acts.push(OutlineAction::Delete(id));
-                    }
-                });
-            });
+            if ui.add_enabled(sel.is_some(), egui::Button::new("🗑"))
+                .on_hover_text("Delete section").clicked()
+                && let Some(id) = sel
+            {
+                acts.push(OutlineAction::Delete(id));
+            }
         });
         self.match_note(ui);
         ui.separator();

@@ -7,7 +7,7 @@ use crate::model::{BodyFont, ChapterHeading, CopyrightTemplate, FirstLine, Headi
 use eframe::egui::{Align, Align2, FontId, Sense, Stroke, self, vec2};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
-use super::{App, Front, fmt_thousands, shade};
+use super::{App, Front, fmt_thousands};
 
 impl App {
     fn set_cover(&mut self, bytes: &[u8]) {
@@ -244,59 +244,48 @@ impl App {
                      Chapters always start on a new screen. The cover, title page and copyright aren't counted.",
                 );
             });
-            let state = self.page_formatting_state();
-            let (toolbar_command, _) = ui.add_enabled_ui(state.is_some(), |ui| {
-                Self::format_bar(ui, state.unwrap_or_default(), false)
-            }).inner;
-            command = toolbar_command.or(command);
         });
 
-        let canvas = shade(ui.visuals(), 0.08);
+        let canvas = ui.visuals().panel_fill;
         if self.format_thumbs {
             egui::Panel::left("thumbs")
                 .resizable(false)
-                .exact_size(132.0)
+                .exact_size(212.0)
+                .frame(Self::workspace_column(ui))
                 .show(ui, |ui| {
-                    if Self::format_panel_header(ui, "Pages", "<<") {
+                    if Self::format_panel_header(ui, "Pages", "‹", "Hide page thumbnails") {
                         self.format_thumbs = false;
                     }
                     self.thumbs_ui(ui, &layout, cover.as_ref());
                 });
         } else {
-            egui::Panel::left("thumbs_tab")
-                .resizable(false)
-                .exact_size(48.0)
-                .show_separator_line(false)
-                .frame(egui::Frame::NONE.fill(canvas).inner_margin(4.0))
-                .show(ui, |ui| {
-                    if Self::format_panel_arrow(ui, ">>").on_hover_text("Show page thumbnails").clicked() {
-                        self.format_thumbs = true;
-                    }
-                });
+            self.format_thumbs = Self::collapsed_column(ui, egui::Panel::left("thumbs_tab"), "›", "Show page thumbnails");
         }
 
         if self.format_inspector {
             egui::Panel::right("book_style")
                 .resizable(false)
-                .exact_size(240.0)
+                .exact_size(271.0)
+                .frame(Self::workspace_column(ui))
                 .show(ui, |ui| {
-                    if Self::format_panel_header(ui, "Book style", ">>") {
+                    if Self::format_panel_header(ui, "Formatting", "›", "Hide formatting controls") {
                         self.format_inspector = false;
                     }
                     egui::ScrollArea::vertical().id_salt("book_style_controls").auto_shrink(false)
-                        .show(ui, |ui| self.book_style_ui(ui));
+                        .show(ui, |ui| {
+                            ui.strong("Selection");
+                            let state = self.page_formatting_state();
+                            let (toolbar_command, _) = ui.add_enabled_ui(state.is_some(), |ui| {
+                                Self::format_bar(ui, state.unwrap_or_default(), false)
+                            }).inner;
+                            command = toolbar_command.or(command);
+                            ui.separator();
+                            ui.strong("Book style");
+                            self.book_style_ui(ui);
+                        });
                 });
         } else {
-            egui::Panel::right("book_style_tab")
-                .resizable(false)
-                .exact_size(48.0)
-                .show_separator_line(false)
-                .frame(egui::Frame::NONE.fill(canvas).inner_margin(4.0))
-                .show(ui, |ui| {
-                    if Self::format_panel_arrow(ui, "<<").on_hover_text("Show book style").clicked() {
-                        self.format_inspector = true;
-                    }
-                });
+            self.format_inspector = Self::collapsed_column(ui, egui::Panel::right("book_style_tab"), "‹", "Show formatting controls");
         }
 
         let mut open: Option<(Option<NodeId>, pages::PageKind)> = None;
@@ -369,17 +358,18 @@ impl App {
         }
     }
 
-    fn format_panel_header(ui: &mut egui::Ui, title: &str, arrow: &str) -> bool {
+    pub(super) fn format_panel_header(ui: &mut egui::Ui, title: &str, arrow: &str, action: &str) -> bool {
         ui.horizontal(|ui| {
+            if arrow == "›" {
+                let clicked = Self::column_button(ui, arrow, action).clicked();
+                ui.heading(title);
+                return clicked;
+            }
             ui.heading(title);
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                Self::format_panel_arrow(ui, arrow).on_hover_text(format!("Hide {title}")).clicked()
+                Self::column_button(ui, arrow, action).clicked()
             }).inner
         }).inner
-    }
-
-    fn format_panel_arrow(ui: &mut egui::Ui, arrow: &str) -> egui::Response {
-        ui.add(egui::Button::new(arrow).wrap_mode(egui::TextWrapMode::Extend).min_size(vec2(36.0, 24.0)))
     }
 
     fn thumbs_ui(&mut self, ui: &mut egui::Ui, layout: &pages::Layout, cover: Option<&egui::TextureHandle>) {
@@ -630,7 +620,7 @@ mod tests {
             let mut arrows = output.platform_output.accesskit_update.unwrap().nodes.into_iter()
                 .filter_map(|(_, node)| {
                     let label = node.label()?;
-                    if !matches!(label, "<<" | ">>") {
+                    if !matches!(label, "Show page thumbnails" | "Hide page thumbnails" | "Show formatting controls" | "Hide formatting controls") {
                         return None;
                     }
                     Some((label.to_string(), node.bounds()?))
@@ -640,15 +630,15 @@ mod tests {
         };
         let _ = frame(&mut app);
         let open = frame(&mut app);
-        assert_eq!(open.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), ["<<", ">>"]);
+        assert_eq!(open.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), ["Hide page thumbnails", "Hide formatting controls"]);
 
         app.format_thumbs = false;
         app.format_inspector = false;
         let _ = frame(&mut app);
         let closed = frame(&mut app);
-        assert_eq!(closed.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), [">>", "<<"]);
+        assert_eq!(closed.iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), ["Show page thumbnails", "Show formatting controls"]);
         for (_, bounds) in closed {
-            assert!(bounds.width() >= 36.0 && bounds.height() <= 26.0, "{bounds:?}");
+            assert!(bounds.width() >= 30.0 && bounds.height() <= 29.0, "{bounds:?}");
         }
     }
 }

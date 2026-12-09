@@ -62,7 +62,7 @@ impl App {
                 self.selected_world = Some(ids.plain);
             }
             Shot::Audio => {
-                self.side = Side::Audio;
+                self.tab = Tab::Audio;
                 self.audio_page = AudioPage::Review;
             }
             Shot::History => self.side = Side::History,

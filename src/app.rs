@@ -52,13 +52,12 @@ fn load_splash_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(ctx.load_texture("splash", color_image, egui::TextureOptions::LINEAR))
 }
 
-/// The two main tabs: writing the text, and seeing it as a finished book.
+/// Tabs within the Text workspace.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Edit,
-    Cards,
-    Plot,
     Format,
+    Audio,
 }
 
 /// The permanent front-matter pages pinned above the outline.
@@ -81,7 +80,7 @@ impl Front {
     }
 }
 
-/// The two halves of the Audio rail item.
+/// The two halves of the Audio tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AudioPage {
     Setup,
@@ -153,19 +152,20 @@ enum Connection {
     Failed(String),
 }
 
-/// The icon rail on the left of the Edit tab.
+/// Views on the workspace rail.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Side {
     Text,
+    Cards,
     Characters,
     World,
     Timeline,
-    Audio,
+    Plot,
     History,
 }
 
 impl Side {
-    const ALL: [Side; 6] = [Side::Text, Side::Characters, Side::World, Side::Timeline, Side::Audio, Side::History];
+    const ALL: [Self; 7] = [Self::Text, Self::Cards, Self::Characters, Self::World, Self::Timeline, Self::Plot, Self::History];
 
     fn label(self) -> &'static str {
         match self {
@@ -173,14 +173,12 @@ impl Side {
             Side::Characters => "Characters",
             Side::World => "Background",
             Side::Timeline => "Timeline",
-            Side::Audio => "Audio setup",
-            Side::History => "History",
+            Side::Cards => "Cards",
+            Side::Plot => "Plot",
+            Side::History => "Versions",
         }
     }
 }
-
-/// How long the pointer rests on a rail icon before its name appears.
-const RAIL_TOOLTIP_SECS: f64 = 3.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ImportMode {
@@ -283,6 +281,7 @@ mod outline;
 mod find;
 mod cast;
 mod editing;
+mod workspace;
 mod history;
 mod preview;
 mod page_formatting;
@@ -311,6 +310,8 @@ pub struct App {
     format_device: pages::Device,
     format_text: pages::TextSize,
     format_cache: Option<(u64, Arc<pages::Layout>)>,
+    edit_outline: bool,
+    edit_inspector: bool,
     format_thumbs: bool,
     format_inspector: bool,
     /// Page to scroll the Format view to.
@@ -503,6 +504,8 @@ impl App {
             format_device: pages::Device::default(),
             format_text: pages::TextSize::default(),
             format_cache: None,
+            edit_outline: true,
+            edit_inspector: true,
             format_thumbs: true,
             format_inspector: true,
             format_jump: None,
@@ -936,31 +939,29 @@ impl eframe::App for App {
             });
         });
 
-        // Edit and Format tabs across the top of the window
-        let strip = shade(ui.visuals(), 0.05);
-        egui::Panel::top("tabs")
-            .frame(egui::Frame::NONE.fill(strip).inner_margin(egui::Margin { left: 10, right: 10, top: 6, bottom: 0 }))
-            .show_separator_line(false)
-            .show(ui, |ui| self.tab_strip(ui));
-
-        // Status bar
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
 
         self.poll_elevenlabs();
         self.sync_spell_names();
-        if self.side != Side::Text {
+
+        if self.find.open && self.find.focus {
+            self.show_text();
+        }
+        self.workspace_navigation(ui);
+        if self.side != Side::Text || self.tab == Tab::Audio {
             self.refresh_mentions();
         }
 
-        if self.tab != Tab::Format {
+        let format_visible = self.side == Side::Text && self.tab == Tab::Format;
+        if !format_visible {
             self.format_selection = None;
             self.format_dragging = false;
         }
-        match self.tab {
-            Tab::Edit => self.edit_tab(ui, fmt),
-            Tab::Cards => self.cards_tab(ui),
-            Tab::Plot => self.plot_tab(ui),
-            Tab::Format => self.format_tab(ui, fmt),
+        match self.side {
+            Side::Cards => self.cards_tab(ui),
+            Side::Plot => self.plot_tab(ui),
+            Side::Text if format_visible => self.format_tab(ui, fmt),
+            _ => self.edit_tab(ui, fmt),
         }
 
         self.windows(&ctx);

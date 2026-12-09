@@ -12,6 +12,20 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-09
+
+### Changed
+
+- A shared workspace rail opens Text, Cards, Characters, Background, Timeline, Plot and Versions. Text contains Edit, Format and Audio tabs.
+- Edit and Format put formatting in a right-hand column. Edit keeps section controls and a separate synopsis above the manuscript. Format groups manuscript formatting and book style separately.
+- The outline filter uses an icon and shows the active filter and match count under the toolbar.
+- Focus View starts with both side columns collapsed. Open either with its edge chevron and return using Exit Focus View, Escape or the existing shortcut.
+- Controls use rounded, translucent faces in light and dark appearances.
+
+### Fixed
+
+- Find and Replace controls wrap when the outline and formatting columns narrow the editor.
+
 ## [0.9.6] - 2026-12-09
 
 ### Changed
@@ -503,7 +517,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.9.6...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/rakmaster/wordmill/compare/v0.9.6...v0.10.0
 [0.9.6]: https://github.com/rakmaster/wordmill/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/rakmaster/wordmill/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/rakmaster/wordmill/compare/v0.9.3...v0.9.4

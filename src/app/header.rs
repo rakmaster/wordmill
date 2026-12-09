@@ -2,7 +2,7 @@
 //! for status, point of view, labels, who's here and plotlines, and a one-line summary
 //! of them all: "Chapter - Status: Done - POV: Sancho - Labels: 2".
 
-use eframe::egui::{self, vec2, Color32, Rect, Sense, Stroke};
+use eframe::egui::{self, vec2, Color32, Rect, Sense};
 
 use super::{bible, labels, outline_filter, plot, status};
 use crate::icons::{self, Icon};
@@ -49,12 +49,12 @@ fn face(ui: &egui::Ui, color: Option<Color32>, resp: &egui::Response) -> (Color3
 
 /// A button with a line icon that opens a menu, coloured by `color` when
 /// the value has one.
-fn icon_menu(ui: &mut egui::Ui, icon: Icon, color: Option<Color32>, hover: &str, menu: impl FnOnce(&mut egui::Ui)) {
+pub(super) fn icon_menu(ui: &mut egui::Ui, icon: Icon, color: Option<Color32>, hover: &str, menu: impl FnOnce(&mut egui::Ui)) {
     let (rect, resp) = ui.allocate_exact_size(vec2(32.0, 24.0), Sense::click());
     let (fill, edge, ink) = face(ui, color, &resp);
-    let radius = ui.visuals().widgets.inactive.corner_radius;
-    ui.painter().rect(rect, radius, fill, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    ui.painter().add(crate::theme::glass_face(rect, fill, edge, ui.visuals().dark_mode));
     icons::paint(ui.painter(), Rect::from_center_size(rect.center(), vec2(15.0, 15.0)), icon, ink);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hover));
     let resp = resp.on_hover_text(hover);
     egui::Popup::menu(&resp).show(menu);
 }

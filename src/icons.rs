@@ -8,7 +8,8 @@ pub enum Icon {
     Text,
     Characters,
     Background,
-    Audio,
+    Cards,
+    Filter,
     Cover,
     TitlePage,
     Copyright,
@@ -73,11 +74,13 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             p.add(Shape::line(pts, stroke));
             p.add(line(&[(1.8, 8.0), (14.2, 8.0)]));
         }
-        Icon::Audio => {
-            boxed(5.8, 1.5, 10.2, 9.8, 2.2);
-            p.add(arc(8.0, 7.6, 4.4, 0.0, 180.0));
-            p.add(line(&[(8.0, 12.0), (8.0, 14.5)]));
-            p.add(line(&[(5.5, 14.5), (10.5, 14.5)]));
+        Icon::Filter => {
+            p.add(line(&[(2.0, 3.0), (14.0, 3.0), (9.5, 8.0), (9.5, 12.0), (6.5, 13.5), (6.5, 8.0), (2.0, 3.0)]));
+        }
+        Icon::Cards => {
+            for (x, y) in [(2.0, 2.0), (9.0, 2.0), (2.0, 9.0), (9.0, 9.0)] {
+                boxed(x, y, x + 5.0, y + 5.0, 1.0);
+            }
         }
         Icon::Cover => {
             boxed(2.0, 3.0, 14.0, 13.0, 1.5);
