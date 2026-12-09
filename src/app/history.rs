@@ -2,7 +2,7 @@
 
 use crate::{editor, versions};
 use crate::model::{Book, NodeId};
-use eframe::egui::{Align, Color32, FontFamily, FontId, Key, Sense, Stroke, self};
+use eframe::egui::{Align, Color32, FontFamily, FontId, Key, Sense, self};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -200,9 +200,9 @@ impl App {
         }
         let mut act: Option<Act> = None;
 
-        ui.add_space(4.0);
+        ui.add_space(12.0);
         ui.horizontal(|ui| {
-            ui.heading(v.label());
+            Self::story_heading(ui, &v.label());
             if v.automatic {
                 ui.weak("automatic");
             }
@@ -326,11 +326,7 @@ impl App {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(ui.available_width().min(860.0));
             for d in diffs.iter().filter(|d| show_same || d.differs()) {
-                egui::Frame::new()
-                    .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                    .corner_radius(6.0)
-                    .inner_margin(10.0)
-                    .show(ui, |ui| {
+                Self::story_sheet(ui).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new(&d.title).strong().size(15.0));
@@ -384,6 +380,11 @@ impl App {
                         if paras.is_empty() {
                             ui.weak("No text.");
                         }
+                        ui.columns(2, |columns| {
+                            columns[0].strong("Saved version");
+                            columns[1].strong("Current manuscript");
+                        });
+                        ui.separator();
                         // Changed paragraphs in full; runs of unchanged ones
                         // folded into a single line.
                         let mut folded = 0;
@@ -407,22 +408,30 @@ impl App {
                                 continue;
                             }
                             fold(ui, &mut folded);
-                            let mut job = egui::text::LayoutJob::default();
-                            job.wrap.max_width = ui.available_width();
-                            for (tag, s) in parts {
-                                let mut f =
-                                    egui::TextFormat { font_id: font.clone(), color: text_color, ..Default::default() };
-                                match tag {
-                                    similar::ChangeTag::Equal => {}
-                                    similar::ChangeTag::Insert => f.background = added_bg,
-                                    similar::ChangeTag::Delete => {
-                                        f.color = removed_fg;
-                                        f.strikethrough = Stroke::new(1.0, removed_fg);
+                            ui.columns(2, |columns| {
+                                for (column, change) in columns.iter_mut().zip([
+                                    similar::ChangeTag::Delete,
+                                    similar::ChangeTag::Insert,
+                                ]) {
+                                    let mut job = egui::text::LayoutJob::default();
+                                    job.wrap.max_width = column.available_width();
+                                    for (tag, text) in parts {
+                                        if *tag != similar::ChangeTag::Equal && *tag != change {
+                                            continue;
+                                        }
+                                        let mut format = egui::TextFormat {
+                                            font_id: font.clone(), color: text_color, ..Default::default()
+                                        };
+                                        if *tag == similar::ChangeTag::Insert {
+                                            format.background = added_bg;
+                                        } else if *tag == similar::ChangeTag::Delete {
+                                            format.color = removed_fg;
+                                        }
+                                        job.append(text, 0.0, format);
                                     }
+                                    column.label(job);
                                 }
-                                job.append(s, 0.0, f);
-                            }
-                            ui.label(job);
+                            });
                             ui.add_space(4.0);
                         }
                         fold(ui, &mut folded);

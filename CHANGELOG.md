@@ -12,6 +12,13 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-09
+
+### Changed
+
+- Audio Setup separates narration and pronunciation from voice settings. Audio Review puts spoken text, generation, and playback in a collapsible side panel while keeping speaker review and audio-only edits in the manuscript area.
+- Versions has a collapsible history list and compares saved and current text side by side for each section.
+
 ## [0.10.1] - 2026-12-09
 
 ### Changed
@@ -525,7 +532,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.10.1...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/rakmaster/wordmill/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/rakmaster/wordmill/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/rakmaster/wordmill/compare/v0.9.6...v0.10.0
 [0.9.6]: https://github.com/rakmaster/wordmill/compare/v0.9.5...v0.9.6
