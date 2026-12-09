@@ -365,11 +365,17 @@ impl App {
                     "Underline (Cmd/Ctrl+U)",
                 ),
             ].into_iter().enumerate() {
-                if ui
-                    .add(egui::Button::new(label).min_size(vec2(30.0, 24.0)).selected(state.inline[i]))
-                    .on_hover_text(hover)
-                    .clicked()
-                {
+                let mixed = state.inline[i] == editor::InlineSelection::Mixed;
+                let label = if mixed { label.color(ui.visuals().selection.stroke.color) } else { label };
+                let response = ui.add(egui::Button::new(label).min_size(vec2(30.0, 24.0))
+                    .selected(state.inline[i] == editor::InlineSelection::On));
+                if mixed {
+                    let y = response.rect.bottom() - 4.0;
+                    let x = response.rect.center().x;
+                    ui.painter().hline(x - 4.0..=x + 4.0, y, ui.visuals().selection.stroke);
+                }
+                let hover = if mixed { format!("{hover}— mixed selection") } else { hover.into() };
+                if response.on_hover_text(hover).clicked() {
                     fmt = Some(cmd);
                 }
             }
