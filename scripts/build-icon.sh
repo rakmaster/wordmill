@@ -4,6 +4,7 @@
 #   assets/icon/Wordmill.icon   Icon Composer document; open it to tune the glass
 #   assets/icon/Assets.car      the compiled icon, for macOS 26 and later
 #   assets/icon/Wordmill.icns   the flat icon, for older macOS
+#   assets/icon/Wordmill.png    the flat icon for launches outside a macOS bundle
 # Pass --keep to compile the existing Wordmill.icon after editing it in Icon
 # Composer, instead of redrawing it.
 set -euo pipefail
@@ -26,6 +27,7 @@ for s in 16 32 128 256 512; do
   "$work/render" "$work/flat.svg" "$iconset/icon_${s}x${s}@2x.png" $((s * 2))
 done
 iconutil -c icns "$iconset" -o "$out/Wordmill.icns"
+cp "$iconset/icon_256x256.png" "$out/Wordmill.png"
 
 # Glass icon. actool also writes its own .icns; the flat one above is used instead.
 mkdir -p "$work/car"
