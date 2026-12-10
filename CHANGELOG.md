@@ -16,6 +16,21 @@ below when it changes.
 
 ### Added
 
+- **Terminal editor.** Settings → Editor → **Terminal editor** makes the text you write on feel like a console: one monospace face, 80 columns, single-spaced on a near-black page in dark mode, and nothing in the app slides or fades. It replaces manuscript layout while it's on.
+- **Window opacity.** Settings → Appearance → **Window opacity** lets your desktop show through behind the panels and the page, from 30% to 100%. Text, controls and floating windows stay solid. Turning it on from 100% takes effect the next time Wordmill opens; after that the slider changes it live. On Linux it needs a compositing window manager.
+- **Check spelling and grammar when you save.** Settings → Editor chooses **When you save** or **As you type**. When you save, a section is checked as it opens and each time it's saved, by hand or automatically. Paragraphs you edit show no underlines until then; the rest keep theirs.
+- **vi keys.** Settings → Editor → **vi keys** puts the text in Normal mode, with Insert and Visual modes.
+  - Motions: `h j k l w W b B e E 0 ^ $ gg G { } ( ) f F t T ; , %`, search with `/ ? n N * #`, and marks with `m` and `'` or `` ` ``.
+  - Operators `d c y > < gu gU g~` with any motion, a search (`d/word`), or a text object: `iw aw iW aW is as ip ap`, quotes (`i"`, which also finds “curly” quotes) and brackets (`i( i[ i{ i<`). Doubled (`dd`, `>>`) they take whole paragraphs; `>` and `<` indent list items.
+  - `x X s S r ~ J D C Y p P`, `i a I A o O`, counts, `.` to repeat, `u` and Ctrl+R to undo and redo, registers (`"a`, `"A` to append, `"0`–`"9`, `"_`, and `"+` to copy to the clipboard), and macros with `q` and `@`, `@@` and `@:`.
+  - `v` and `V` for Visual mode. `:w` saves, `:q` and `ZZ` leave focus mode, `:12` goes to paragraph 12, and `:s/a/b/g`, `:%s` and `:'<,'>s` replace literal text.
+  - For prose, a paragraph is a line: `j` and `k` move by the rows you see, `dd` and `ip` take whole paragraphs, and `(` `)` move by sentence. An apostrophe inside a word ("don't") is part of it.
+  - `{` and `}` jump to the first line of the previous or next paragraph. In text with blank lines between paragraphs, a paragraph is the whole block of lines up to the blank line, as in vi, so hard-wrapped text jumps a block at a time; lines of only spaces, tabs or `\r` count as blank. In text with no blank lines, each line is a paragraph.
+  - Normal and Visual modes show a block cursor. The mode, the keys typed so far and any macro being recorded show in the status bar, or faintly in the corner in focus mode.
+  - Ctrl+F and Ctrl+B move down and up a screenful, and Ctrl+D and Ctrl+U half a screenful. While vi has the text, Ctrl+F never opens Find: search with `/` and `?`.
+  - Esc in Insert mode returns to Normal mode. In focus mode, pressing Esc twice quickly leaves it, so one Esc too many doesn't.
+  - vi keeps its own undo for each section: each command is one step, and so is each visit to Insert mode, a macro, or a `.`.
+  - Limits keep one keystroke from freezing the editor: it plays back at most 10,000 keys through macros and `.`, and pastes or retypes at most 1,000,000 characters (`100000p`, `5000ihi`). Past either, it stops with a message in the status bar, back in Normal mode, and the text stays editable.
 - **Connections.** Each character and Background page has a **Connections** list: what ties them to the rest of the cast and the world, after the set-up of the game *Fiasco*.
   - **+ Connection** picks the other end, a character or a Background entry. The connection shows on the pages at both ends.
   - Choose a kind (**Relationship**, **Need**, **Object**, **Location** or **Other**), say what it is in a few words ("estranged siblings", "to get even", "the stolen ledger"), and add notes.
@@ -31,6 +46,8 @@ below when it changes.
 
 ### Changed
 
+- **Check on save is the default.** Spelling and grammar underlines no longer change while you type. Choose **As you type** in Settings → Editor for the earlier behaviour.
+- **Faster typing in long books.** The status bar counts the book's words twice a second instead of on every keystroke.
 - **Book format version 16.** Connections and secrets are saved in the book. A format 15 book opens as before and keeps everything when saved as format 16. A format 16 book opened in an older Wordmill opens without its file path, so Save there asks for a new file instead of dropping them.
 
 ## [0.10.3] - 2026-12-09

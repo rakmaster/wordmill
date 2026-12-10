@@ -8,7 +8,8 @@ use crate::spell::SpellChecker;
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{self, Align, Color32, FontFamily, FontId, Id, Key, Modifiers, Stroke, TextBuffer};
-use std::{cell::RefCell, ops::Range};
+use crate::vi::{self, Cur, ViKey};
+use std::{cell::RefCell, ops::Range, sync::Arc};
 use projection::{Buffer, Projection};
 
 /// Word's "double" line spacing is about 2 x 1.15 of the font size.
@@ -55,7 +56,94 @@ pub struct Env<'a> {
     pub font_size: f32,
     /// Standard manuscript layout: double-spaced, first-line indent, 6.5" column.
     pub manuscript: bool,
+    /// The console look: monospace, 80 columns, tight lines.
+    pub terminal: bool,
+    /// When checking only on save: what the last check found. `None` checks
+    /// as you type.
+    pub memo: Option<&'a mut Option<Checked>>,
+    /// vi keys, when they're on.
+    pub vi: Option<ViEnv<'a>>,
     pub last_focus: &'a mut Option<NodeId>,
+}
+
+/// vi for the body editor: its state, the keys caught this frame, and what
+/// it asks the app to do.
+pub struct ViEnv<'a> {
+    pub vi: &'a mut vi::Vi,
+    pub keys: Vec<ViKey>,
+    pub effects: &'a mut Vec<vi::Effect>,
+    /// The last frame's layout and the text it was laid out from, for `j`
+    /// and `k` by screen rows.
+    pub layout: &'a mut Option<(String, Arc<egui::Galley>)>,
+    /// The cursor vi last showed and the egui selection it showed it with.
+    /// If the selection is still the same, vi's cursor is still right;
+    /// otherwise the mouse moved it.
+    pub shown: &'a mut Option<((usize, usize), Cur)>,
+}
+
+/// The egui ID of a section's body editor.
+pub fn body_id(node: NodeId) -> Id {
+    Id::unique(("body", node))
+}
+
+/// `j` and `k` by the rows on screen, and Ctrl-f by the rows that fit in
+/// `view`, the height of the visible part of the page.
+struct GalleyRows<'a>(&'a egui::Galley, f32);
+
+impl vi::Rows for GalleyRows<'_> {
+    fn page(&self) -> usize {
+        let row = self.0.rows.first().map_or(0.0, |r| r.height());
+        if row <= 0.0 {
+            return 1;
+        }
+        ((self.1 / row) as usize).saturating_sub(2).max(1)
+    }
+
+    fn down(&self, at: usize, n: isize, want: &mut Option<f32>) -> Option<usize> {
+        let g = self.0;
+        let mut c = CCursor::new(at);
+        for _ in 0..n.unsigned_abs() {
+            let row = g.layout_from_cursor(c).row;
+            if n < 0 && row == 0 || n > 0 && row + 1 >= g.rows.len() {
+                break;
+            }
+            let (next, h) = if n > 0 { g.cursor_down_one_row(&c, *want) } else { g.cursor_up_one_row(&c, *want) };
+            c = next;
+            *want = h;
+        }
+        Some(c.index.0)
+    }
+}
+
+/// vi's cursor, from egui's selection: the one vi showed if nothing has
+/// moved it since.
+fn vi_cursor(range: Option<CCursorRange>, shown: &Option<((usize, usize), Cur)>) -> Cur {
+    let Some(r) = range else { return Cur::default() };
+    let pair = (r.primary.index.0, r.secondary.index.0);
+    match shown {
+        Some((p, cur)) if *p == pair => *cur,
+        _ => Cur { anchor: pair.1, at: pair.0 },
+    }
+}
+
+/// Columns of the terminal editor.
+pub const TERMINAL_COLUMNS: f32 = 80.0;
+/// A monospace glyph is about this many ems wide.
+const MONO_EM: f32 = 0.6;
+const TERMINAL_SPACING: f32 = 1.25;
+
+/// The margin between the edge of the page and its text, on each side.
+pub const PAGE_MARGIN: i8 = 32;
+
+/// The width of the terminal editor's text column at font `size`.
+pub fn terminal_width(size: f32) -> f32 {
+    size * MONO_EM * TERMINAL_COLUMNS
+}
+
+/// The width of the page the terminal editor sits on: its 80 columns and
+/// the page's margins.
+pub fn terminal_page_width(size: f32) -> f32 {
+    terminal_width(size) + 2.0 * PAGE_MARGIN as f32
 }
 
 pub fn install_fonts(ctx: &egui::Context) {
@@ -93,6 +181,7 @@ struct Look {
     color: Color32,
     weak: Color32,
     manuscript: bool,
+    terminal: bool,
     /// Behind inline notes: a sticky-note amber.
     note: Color32,
 }
@@ -109,7 +198,9 @@ fn build_job(
     highlights: &[Range<usize>],
     current: Option<&Range<usize>>,
 ) -> LayoutJob {
-    let Look { size, color, weak, manuscript, note } = look;
+    let Look { size, color, weak, manuscript, terminal, note } = look;
+    // The console look sets everything in one monospace face, single-spaced.
+    let manuscript = manuscript && !terminal;
     let spans = format::spans(text);
     let hidden = projection::hidden_markers(text, &spans);
     let span_ranges: Vec<Range<usize>> = spans.iter().map(|s| s.0.clone()).collect();
@@ -141,14 +232,25 @@ fn build_job(
         };
         let mut fmt = TextFormat {
             // Notes are set in the interface font so they read as yours, not the book's.
-            font_id: if style.note {
+            font_id: if terminal {
+                FontId::monospace(size * scale)
+            } else if style.note {
                 FontId::proportional(size * scale * 0.9)
             } else {
                 serif(style.bold || style.heading > 0, size * scale)
             },
             color: if style.marker { weak } else { color },
             italics: style.italic,
-            line_height: Some(size * scale * if manuscript && style.heading == 0 { DOUBLE_SPACING } else { SINGLE_SPACING }),
+            line_height: Some(
+                size * scale
+                    * if terminal {
+                        TERMINAL_SPACING
+                    } else if manuscript && style.heading == 0 {
+                        DOUBLE_SPACING
+                    } else {
+                        SINGLE_SPACING
+                    },
+            ),
             ..Default::default()
         };
         let para_start = a == 0 || text.as_bytes()[a - 1] == b'\n';
@@ -276,6 +378,14 @@ impl Flag {
             Flag::Grammar(f) => &f.range,
         }
     }
+
+    /// The same flag over `range`, where its words have moved to.
+    fn moved(&self, range: Range<usize>) -> Flag {
+        match self {
+            Flag::Spelling(_) => Flag::Spelling(range),
+            Flag::Grammar(f) => Flag::Grammar(Found { range, ..f.clone() }),
+        }
+    }
 }
 
 /// Everything flagged in `text`, spelling first so it wins where both apply.
@@ -285,12 +395,76 @@ fn flags(text: &str, checks: Checks) -> Vec<Flag> {
     spelling.chain(grammar).collect()
 }
 
+/// What spelling and grammar found in a section's text when it was last
+/// checked, for checking only on save. Edited paragraphs lose their flags
+/// until the next check; the rest keep theirs.
+pub struct Checked {
+    node: NodeId,
+    text: String,
+    flags: Vec<Flag>,
+    /// Grammar had answered for every paragraph.
+    settled: bool,
+    /// Which checks were on: (spelling, grammar).
+    with: (bool, bool),
+}
+
+impl Checked {
+    fn of(node: NodeId, text: &str, checks: Checks) -> Self {
+        let with = (checks.spell.is_some(), checks.grammar.is_some());
+        let mut c = Checked { node, text: text.to_string(), flags: Vec::new(), settled: false, with };
+        c.refresh(checks);
+        c
+    }
+
+    /// Check the saved text again, to pick up grammar answers that came
+    /// after the save.
+    fn refresh(&mut self, checks: Checks) {
+        self.flags = flags(&self.text, checks);
+        self.settled = checks.grammar.is_none_or(|g| g.settled());
+    }
+
+    /// The flags moved onto `text`: those in paragraphs before and after
+    /// the edited ones, shifted to where those paragraphs are now.
+    fn carried_to(&self, text: &str) -> Vec<Flag> {
+        if text == self.text {
+            return self.flags.clone();
+        }
+        let (old, new) = (self.text.as_bytes(), text.as_bytes());
+        let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let room = old.len().min(new.len()) - prefix;
+        let suffix = old.iter().rev().zip(new.iter().rev()).take(room).take_while(|(a, b)| a == b).count();
+        // Paragraphs wholly before the edit end at or before `head`; those
+        // wholly after it start at or after `tail` in the old text.
+        let head = old[..prefix].iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        let tail_from = old.len() - suffix;
+        let tail = if tail_from == 0 || old[tail_from - 1] == b'\n' {
+            tail_from
+        } else {
+            old[tail_from..].iter().position(|&b| b == b'\n').map_or(usize::MAX, |i| tail_from + i + 1)
+        };
+        let shift = |b: usize| b + new.len() - old.len();
+        self.flags
+            .iter()
+            .filter_map(|f| {
+                let r = f.range();
+                if r.end <= head {
+                    Some(f.clone())
+                } else if r.start >= tail {
+                    Some(f.moved(shift(r.start)..shift(r.end)))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+}
+
 /// Char ranges to underline and their colours. Spelling wins where a word
 /// has both, and overlapping grammar issues keep the first.
-fn marks(text: &str, checks: Checks) -> Vec<(Range<usize>, Color32)> {
+fn marks(text: &str, flags: &[Flag]) -> Vec<(Range<usize>, Color32)> {
     let chars = |r: Range<usize>| byte_to_char(text, r.start)..byte_to_char(text, r.end);
     let mut out: Vec<(Range<usize>, Color32)> = Vec::new();
-    for f in flags(text, checks) {
+    for f in flags {
         let color = match f {
             Flag::Spelling(_) => SPELLING_RED,
             Flag::Grammar(_) => GRAMMAR_BLUE,
@@ -692,6 +866,7 @@ pub fn styled_multiline(
             color: ui.visuals().text_color(),
             weak: ui.visuals().weak_text_color(),
             manuscript: false,
+            terminal: false,
             note: note_fill(ui.visuals()),
         };
     let source = RefCell::new(std::mem::take(text));
@@ -728,8 +903,54 @@ pub fn body_editor(
     min_rows: usize,
     fmt_focus: &mut Option<Id>,
 ) -> bool {
-    let id = Id::unique(("body", node.id));
+    let id = body_id(node.id);
     let mut changed = false;
+    let focused = ui.memory(|m| m.has_focus(id));
+
+    // vi keys caught this frame, before the text edit sees the text.
+    let mut vi_moved = false;
+    if let Some(v) = env.vi.as_mut()
+        && focused
+        && !v.keys.is_empty()
+    {
+        let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        let mut cur = vi_cursor(state.cursor.char_range(), v.shown);
+        // vi works on the text as it's shown, without inline markup, the
+        // same text and positions as the text edit. The buffer carries its
+        // changes back into the marked-up source, and its undo snapshots
+        // bring formatting back when vi undoes to a text it has seen.
+        let source = RefCell::new(std::mem::take(&mut node.body));
+        let mut buffer = Buffer::new(&source, projection::load_history(ui.ctx(), id));
+        let mut text = buffer.projection.visible.clone();
+        // The scroll area's visible height.
+        let view = ui.clip_rect().height();
+        for k in std::mem::take(&mut v.keys) {
+            let effects = match v.layout.as_ref() {
+                Some((shown, g)) if *shown == text => v.vi.key(k, &mut text, &mut cur, &GalleyRows(g, view)),
+                _ => v.vi.key(k, &mut text, &mut cur, &vi::NoRows),
+            };
+            if !effects.is_empty() {
+                ui.ctx().request_repaint();
+            }
+            v.effects.extend(effects);
+        }
+        if text != buffer.projection.visible {
+            buffer.replace_with(&text);
+            changed = true;
+        }
+        let Buffer { undo, .. } = buffer;
+        projection::store_history(ui.ctx(), id, undo);
+        node.body = source.into_inner();
+        let range = match v.vi.selection(&text, cur.at) {
+            Some((lo, hi)) if cur.at < cur.anchor => CCursorRange::two(CCursor::new(hi), CCursor::new(lo)),
+            Some((lo, hi)) => CCursorRange::two(CCursor::new(lo), CCursor::new(hi)),
+            None => CCursorRange::one(CCursor::new(cur.at)),
+        };
+        *v.shown = Some(((range.primary.index.0, range.secondary.index.0), cur));
+        state.cursor.set_char_range(Some(range));
+        state.store(ui.ctx(), id);
+        vi_moved = true;
+    }
 
     if let Some((_, cmd)) = env.fmt.take_if(|(target, _)| *target == id) {
         changed |= apply_format(ui, id, &mut node.body, cmd);
@@ -745,6 +966,7 @@ pub fn body_editor(
         color: ui.visuals().text_color(),
         weak: ui.visuals().weak_text_color(),
         manuscript: env.manuscript,
+        terminal: env.terminal,
         note: note_fill(ui.visuals()),
     };
 
@@ -766,23 +988,68 @@ pub fn body_editor(
         });
     }
 
-    let width = if look.manuscript { (look.size * COLUMN_EM).min(ui.available_width()) } else { f32::INFINITY };
+    // The terminal column is sized by the page around it; fill it.
+    let width = if look.manuscript && !look.terminal {
+        (look.size * COLUMN_EM).min(ui.available_width())
+    } else {
+        f32::INFINITY
+    };
     format_next_input(ui, id);
-    let out = egui::TextEdit::multiline(&mut buffer)
+    let edit = egui::TextEdit::multiline(&mut buffer)
         .id(id)
         .frame(egui::Frame::NONE)
-        .font(serif(false, look.size))
+        .font(if look.terminal { FontId::monospace(look.size) } else { serif(false, look.size) })
         .desired_width(width)
         .desired_rows(min_rows)
         .lock_focus(true)
-        .layouter(&mut layouter)
-        .show(ui);
+        .layouter(&mut layouter);
+    // In Normal and Visual modes vi draws a block over the character.
+    let block = env.vi.as_ref().is_some_and(|v| v.vi.block_cursor()) && focused;
+    let caret = ui.visuals().text_cursor.clone();
+    if block {
+        ui.visuals_mut().text_cursor.stroke.color = Color32::TRANSPARENT;
+    }
+    let out = edit.show(ui);
+    ui.visuals_mut().text_cursor = caret;
+    if let Some(v) = env.vi.as_mut() {
+        *v.layout = Some((buffer.projection.visible.clone(), out.galley.clone()));
+        let at = vi_cursor(out.cursor_range, v.shown).at;
+        let rect = out.galley.pos_from_cursor(CCursor::new(at)).translate(out.galley_pos.to_vec2());
+        if block {
+            let next = out.galley.pos_from_cursor(CCursor::new(at + 1)).translate(out.galley_pos.to_vec2());
+            let w = if (next.min.y - rect.min.y).abs() < 1.0 && next.min.x > rect.min.x {
+                next.min.x - rect.min.x
+            } else {
+                look.size * MONO_EM
+            };
+            let r = egui::Rect::from_min_size(rect.min, egui::vec2(w, rect.height()));
+            ui.painter().rect_filled(r, 1.0, look.color.gamma_multiply(0.45));
+        }
+        if vi_moved {
+            ui.scroll_to_rect(rect, None);
+        }
+    }
 
     let Buffer { projection, undo, .. } = buffer;
     projection::store_history(ui.ctx(), id, undo);
     node.body = source.into_inner();
     let display_index = |byte| projection.visible_index(byte);
-    let marks = marks(&node.body, checks).into_iter().map(|(range, color)| {
+    // Checking only on save: check when a section opens, keep what was
+    // found while typing, and pick up grammar answers as they arrive.
+    let flags = match env.memo.as_deref_mut() {
+        None => flags(&node.body, checks),
+        Some(memo) => {
+            let memo = match memo {
+                Some(m) if m.node == node.id && m.with == (checks.spell.is_some(), checks.grammar.is_some()) => m,
+                _ => memo.insert(Checked::of(node.id, &node.body, checks)),
+            };
+            if !memo.settled {
+                memo.refresh(checks);
+            }
+            memo.carried_to(&node.body)
+        }
+    };
+    let marks = marks(&node.body, &flags).into_iter().map(|(range, color)| {
         (display_index(char_to_byte(&node.body, range.start))..display_index(char_to_byte(&node.body, range.end)), color)
     }).collect::<Vec<_>>();
     paint_marks(ui, &out.galley, out.galley_pos, &marks, look.size);
@@ -801,7 +1068,6 @@ pub fn body_editor(
     let menu_open = out.response.context_menu_opened();
     let mut menu: Option<Flag> = None;
     if (spell.is_some() || env.grammar.is_some()) && (out.response.secondary_clicked() || menu_open) {
-        let flags = flags(&node.body, checks);
         if out.response.secondary_clicked() {
             menu = out.response.interact_pointer_pos().and_then(|pos| {
                 let rel = pos - out.galley_pos;
@@ -935,7 +1201,7 @@ mod formatting_tests {
         install_fonts(&ctx);
         let raw = "  - **Café** and other words on a wrapped line\n12. Several more words in a numbered item\nAfter";
         let look = Look {
-            size: 18.0, color: Color32::BLACK, weak: Color32::GRAY, manuscript: false, note: Color32::YELLOW,
+            size: 18.0, color: Color32::BLACK, weak: Color32::GRAY, manuscript: false, terminal: false, note: Color32::YELLOW,
         };
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             for manuscript in [false, true] {
@@ -973,7 +1239,7 @@ mod formatting_tests {
     fn formatted_words_are_visible_without_markers() {
         let raw = "**His right fist** reflexively rested on";
         let look = Look {
-            size: 18.0, color: Color32::BLACK, weak: Color32::GRAY, manuscript: false, note: Color32::YELLOW,
+            size: 18.0, color: Color32::BLACK, weak: Color32::GRAY, manuscript: false, terminal: false, note: Color32::YELLOW,
         };
         let job = build_job(raw, 400.0, look, &[], None);
         assert_eq!(job.text, "His right fist reflexively rested on");
@@ -1020,5 +1286,88 @@ mod formatting_tests {
         assert_eq!(&*source.borrow(), "**wrds** plain");
         buffer.replace_with("word plain");
         assert_eq!(&*source.borrow(), "**word** plain");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A check of `text` that flagged each of `words` (by first occurrence).
+    fn checked(text: &str, words: &[&str]) -> Checked {
+        let flags = words
+            .iter()
+            .map(|w| {
+                let at = text.find(w).unwrap();
+                Flag::Spelling(at..at + w.len())
+            })
+            .collect();
+        Checked { node: 1, text: text.into(), flags, settled: true, with: (true, false) }
+    }
+
+    fn flagged(c: &Checked, text: &str) -> Vec<String> {
+        c.carried_to(text).iter().map(|f| text[f.range().clone()].to_string()).collect()
+    }
+
+    #[test]
+    fn unchanged_text_keeps_every_flag() {
+        let c = checked("Teh cat.\nA dgo ran.", &["Teh", "dgo"]);
+        assert_eq!(flagged(&c, "Teh cat.\nA dgo ran."), ["Teh", "dgo"]);
+    }
+
+    #[test]
+    fn an_edited_paragraph_loses_its_flags_until_the_next_check() {
+        let c = checked("Teh cat.\nA dgo ran.\nThe ened.", &["Teh", "dgo", "ened"]);
+        assert_eq!(flagged(&c, "Teh cat.\nA dgo ran far.\nThe ened."), ["Teh", "ened"]);
+        assert_eq!(flagged(&c, "Teh cat.\nA dgo rn.\nThe ened."), ["Teh", "ened"]);
+    }
+
+    #[test]
+    fn flags_after_an_edit_move_with_their_words() {
+        let c = checked("Teh cat.\nA dgo ran.", &["Teh", "dgo"]);
+        assert_eq!(flagged(&c, "Teh big cat, then more.\nA dgo ran."), ["dgo"]);
+        assert_eq!(flagged(&c, "New first line.\nTeh cat.\nA dgo ran."), ["Teh", "dgo"]);
+        assert_eq!(flagged(&c, "A dgo ran."), ["dgo"]);
+    }
+
+    #[test]
+    fn typing_into_a_flagged_word_drops_it() {
+        let c = checked("One teh two.", &["teh"]);
+        assert!(flagged(&c, "One tehh two.").is_empty());
+    }
+
+    #[test]
+    fn non_ascii_text_stays_on_char_boundaries() {
+        let c = checked("Café nöt.\nZürich dgo.", &["dgo"]);
+        assert_eq!(flagged(&c, "Café nöté.\nZürich dgo."), ["dgo"]);
+    }
+
+    #[test]
+    fn the_terminal_column_is_eighty_characters() {
+        assert_eq!(terminal_width(20.0), 20.0 * MONO_EM * 80.0);
+        assert_eq!(terminal_page_width(20.0), terminal_width(20.0) + 64.0);
+    }
+
+    /// vi sees the text without its markup, as the text edit does, and its
+    /// edits and undo keep the formatting around what it changed.
+    #[test]
+    fn vi_edits_the_visible_text_and_keeps_the_markup() {
+        let source = RefCell::new("**word** plain".to_string());
+        let mut buffer = Buffer::new(&source, Default::default());
+        let mut vi = vi::Vi::new();
+        let mut text = buffer.projection.visible.clone();
+        assert_eq!(text, "word plain");
+        let mut cur = Cur::default();
+        let mut press = |c, text: &mut String, buffer: &mut Buffer<'_>| {
+            vi.key(ViKey::Char(c), text, &mut cur, &vi::NoRows);
+            buffer.replace_with(text);
+        };
+        press('x', &mut text, &mut buffer);
+        assert_eq!(&*source.borrow(), "**ord** plain");
+        press('u', &mut text, &mut buffer);
+        assert_eq!(&*source.borrow(), "**word** plain");
+        press('$', &mut text, &mut buffer);
+        press('x', &mut text, &mut buffer);
+        assert_eq!(&*source.borrow(), "**word** plai");
     }
 }

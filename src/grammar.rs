@@ -272,6 +272,12 @@ impl GrammarChecker {
         !all_names && !self.off.contains(&found.issue.rule) && !self.ignored.contains(&found.key(text))
     }
 
+    /// Whether every paragraph sent for checking has been answered.
+    pub fn settled(&self) -> bool {
+        self.collect();
+        self.pending.borrow().is_empty()
+    }
+
     /// Issues in `text` that have been checked so far. Paragraphs not yet
     /// checked are sent to the worker and show up on a later frame.
     pub fn issues(&self, text: &str) -> Vec<Found> {
