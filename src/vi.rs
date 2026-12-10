@@ -1170,7 +1170,16 @@ impl Vi {
             *c = first_nb(b, start.min(b.len()));
         } else {
             let len = ins.len();
-            let at = if before || ls(b, *c) == le(b, *c) { *c } else { (*c + 1).min(b.len()) };
+            let cursor = (*c).min(b.len());
+            // An empty paragraph has a boundary on both sides of the cursor.
+            // Scanning to its start on every paste slows down macro playback.
+            let empty_paragraph = (cursor == 0 || b[cursor - 1] == '\n')
+                && (cursor == b.len() || b[cursor] == '\n');
+            let at = if before || empty_paragraph {
+                cursor
+            } else {
+                (cursor + 1).min(b.len())
+            };
             b.splice(at..at, ins);
             *c = (at + len).saturating_sub(1);
         }
@@ -1796,8 +1805,12 @@ fn line_start_n(b: &[char], n: usize) -> usize {
 /// In Normal mode the cursor sits on a character, not after a paragraph's last.
 fn clamp_normal(b: &[char], c: usize) -> usize {
     let c = c.min(b.len());
-    let (s, e) = (ls(b, c), le(b, c));
-    if c >= e && e > s { e - 1 } else { c }
+    let at_end = c == b.len() || b[c] == '\n';
+    if at_end && c > 0 && b[c - 1] != '\n' {
+        c - 1
+    } else {
+        c
+    }
 }
 
 fn is_word_char(b: &[char], i: usize) -> bool {
