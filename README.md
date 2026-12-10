@@ -17,6 +17,8 @@ Grouped by where they live in the app. Each release's details are in [CHANGELOG.
 - **Point of view** — choose whose point of view a section is told from, from your Characters, beside its status or in its right-click menu. **Show:** filters the outline by POV too.
 - **Labels** — words of your own for sections, such as “flashback” or “battle”, ticked or added from “add labels” above the text or **Labels** in the right-click menu. **Show:** filters the outline by label too.
 - **Story bible** — facts on characters and Background entries (“eyes: grey”), **who’s here** to mark who is in a section even when unnamed, an **Appears in** list on each entry, and an **Appearances map** of everyone across the book that shows where someone goes missing.
+- **Connections** — what ties characters and Background entries together, as in a *Fiasco* set-up: a relationship, a need, an object or a location, each with a few words and notes. Each shows on the pages at both ends.
+- **Secrets** — what only some of the cast know: who knows it from the start, who learns it in which section, and where the reader finds out. A section shows what's learned in it.
 - **Story checks** — Edit → Check story… finds names spelled differently (“Sanco” for “Sancho”) and text that contradicts your facts (“blue eyes” when they’re grey). Each can be shown, fixed or marked not a mistake.
 - **Inline notes** — notes to yourself in the text, `[[like this]]`, from **Note** in the format bar or ⇧⌘N. They never print or export, aren’t counted as words or spell-checked, and the status bar lists them to jump to.
 - **Cards** — every section as an index card with its title, synopsis, POV, labels and words, grouped under its parts and striped by status or POV. Drag cards to reorder, double-click to open. Filters fade what doesn’t match rather than hiding it, here and in the outline.
@@ -177,7 +179,7 @@ assets/
 
 A `.novel` file is a UTF-8 JSON object. Its `roots` array stores the outline in order. Each section has an ID, title, text body, and an optional `children` array. Other top-level fields store book metadata, characters, background entries, formatting, and planning data. References between records use numeric IDs. The `next_id` field tracks the next available ID.
 
-Current saves use `format_version: 15`. Files without the field are treated as version 1. The reader supplies defaults for fields absent in older books and converts legacy matter sections to front or back matter when reading formats before version 11. Books from a newer format open with a warning and require a new filename to save, preserving the original.
+Current saves use `format_version: 16`. Files without the field are treated as version 1. The reader supplies defaults for fields absent in older books and converts legacy matter sections to front or back matter when reading formats before version 11. Books from a newer format open with a warning and require a new filename to save, preserving the original.
 
 Manual save and autosave share the same file writer. It writes to a sibling temporary file before replacing the saved book. The format version changes when new serialized data would be lost by an older Wordmill. See [the changelog](CHANGELOG.md) for the versions that introduced those fields.
 
@@ -197,7 +199,8 @@ Manual save and autosave share the same file writer. It writes to a sibling temp
 | 12 | 0.7.1 | Plotlines and section notes |
 | 13 | 0.7.2 | Timeline |
 | 14 | 0.7.3 | Snowflake worksheet |
-| 15 | 0.7.4 through 0.8.2 | Character questionnaires and long-book autosave |
+| 15 | 0.7.4 through 0.10.3 | Character questionnaires and long-book autosave |
+| 16 | 0.12.0 | Connections and secrets |
 
 Tag ranges refer to published versions that share the same format. The
 compatibility suite uses representative data for each format.

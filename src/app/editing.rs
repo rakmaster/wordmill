@@ -5,7 +5,7 @@ use crate::editor::{Env, FormatCmd, SpellAction};
 use crate::model::NodeKind;
 use crate::search::Match;
 use eframe::egui::{Align, Color32, FontFamily, FontId, Key, Sense, self, vec2};
-use super::{App, OutlineAction, Side, Tab, bible, cards, fmt_thousands, header, outline_filter, outline_rename_id, plot, title_rename_id};
+use super::{App, OutlineAction, Side, Tab, bible, cards, fmt_thousands, header, outline_filter, outline_rename_id, plot, secrets, title_rename_id};
 
 impl App {
     /// The selected section: its type, title, synopsis and text. In focus mode
@@ -58,6 +58,7 @@ impl App {
         let all_labels = book.labels();
         let (people, places) = bible::cast(book);
         let plotlines = plot::plot_choices(book);
+        let learned = secrets::learned_in(book, id);
         let mut new_selected = None;
         let serif_bold = FontFamily::Name(editor::SERIF_BOLD.into());
 
@@ -112,6 +113,10 @@ impl App {
 
                     ui.add_space(7.0);
                     *dirty |= header::header_row(ui, node, &choices);
+                    for line in &learned {
+                        ui.label(egui::RichText::new(format!("Secret \u{b7} {line}")).small().weak())
+                            .on_hover_text("From Secrets on the Characters and Background pages");
+                    }
                     ui.add_space(6.0);
                     ui.label(egui::RichText::new("Synopsis").weak().small());
                     let s = ui.add(

@@ -264,6 +264,8 @@ mod labels;
 mod cards;
 mod notes;
 mod bible;
+mod connections;
+mod secrets;
 mod checks;
 mod header;
 mod plot;
@@ -1052,6 +1054,78 @@ mod tests {
         let before_edit = versions::load(&history_dir, &history[0]).unwrap();
         let (original_book, _) = crate::model::parse_book(original).unwrap();
         assert_eq!(serde_json::to_value(before_edit).unwrap(), serde_json::to_value(original_book).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A book written by Wordmill 0.10.3 (format 15) opens, gains
+    /// connections and secrets, saves as format 16 in place, and reopens
+    /// with them and with everything it had before.
+    #[test]
+    fn a_format_15_book_keeps_connections_and_secrets_through_a_format_16_save() {
+        use crate::model::ConnectionKind;
+        let original = include_str!("../tests/fixtures/book-0.10.3.novel");
+        let dir = std::env::temp_dir().join(format!("wordmill-format-15-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Don Quixote.novel");
+        std::fs::write(&path, original).unwrap();
+        let open = |path: &std::path::Path| {
+            let context = eframe::CreationContext::_new_kittest(egui::Context::default());
+            let mut app = App::new(&context, None);
+            app.read_book(path).unwrap();
+            app
+        };
+
+        let mut app = open(&path);
+        assert_eq!(app.book.format_version, 15);
+        assert_eq!(app.path.as_deref(), Some(path.as_path()), "a format 15 book saves in place");
+        assert!(app.book.connections.is_empty() && app.book.secrets.is_empty());
+        let before = serde_json::to_value(&app.book).unwrap();
+        assert_eq!(before["characters"][0]["questionnaire"]["wants"], "To revive knight-errantry.", "format 15 data read");
+
+        let character = |app: &App, name: &str| app.book.characters.iter().find(|c| c.name == name).unwrap().id;
+        let (quixote, sancho) = (character(&app, "Don Quixote"), character(&app, "Sancho Panza"));
+        let inn = app.book.world.iter().find(|e| e.name == "The Inn").unwrap().id;
+        let (chapter, _, _) = *app.book.flatten().last().unwrap();
+        app.snapshot();
+        let tie = app.book.add_connection(quixote, sancho, ConnectionKind::Relationship).unwrap();
+        app.book.connections[0].label = "knight and squire".into();
+        app.book.connections[0].notes = "Sancho stays for the island.".into();
+        app.book.add_connection(sancho, inn, ConnectionKind::Location).unwrap();
+        let secret = app.book.add_secret(Some(quixote), Some(inn));
+        let s = app.book.secrets.iter_mut().find(|s| s.id == secret).unwrap();
+        s.text = "The inn is no castle.".into();
+        s.set_knows(sancho, true);
+        s.knowers[1].learns_in = Some(chapter);
+        s.revealed_in = Some(chapter);
+        let (connections, secrets) = (app.book.connections.clone(), app.book.secrets.clone());
+        app.dirty = true;
+        assert!(app.write_book(path.clone(), false));
+
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["format_version"], 16);
+        assert_eq!(saved["connections"].as_array().unwrap().len(), 2);
+        assert_eq!(saved["secrets"][0]["text"], "The inn is no castle.");
+
+        let again = open(&path);
+        assert_eq!(again.book.format_version, 16);
+        assert_eq!(again.path.as_deref(), Some(path.as_path()));
+        assert_eq!(again.book.connections, connections);
+        assert_eq!(again.book.secrets, secrets);
+        assert_eq!(again.book.connections.iter().find(|c| c.id == tie).unwrap().other(sancho), Some(quixote));
+        // Everything the format 15 book had is still there, unchanged.
+        let strip = |mut v: serde_json::Value| {
+            for key in ["format_version", "next_id", "connections", "secrets"] {
+                v.as_object_mut().unwrap().remove(key);
+            }
+            v
+        };
+        assert_eq!(strip(serde_json::to_value(&again.book).unwrap()), strip(before));
+        // And the format 15 file is kept in the book's history.
+        let history = versions::dir_for(&path).unwrap();
+        let kept = versions::list(&history).iter().map(|v| versions::load(&history, v).unwrap()).collect::<Vec<_>>();
+        let (original_book, _) = crate::model::parse_book(original).unwrap();
+        assert!(kept.iter().any(|b| serde_json::to_value(b).unwrap() == serde_json::to_value(&original_book).unwrap()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
