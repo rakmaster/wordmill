@@ -123,6 +123,135 @@ pub struct Plotline {
     pub description: String,
 }
 
+/// Something that ties two story-bible entries together, after the set-up
+/// of the game *Fiasco*: a relationship ("estranged siblings"), a need ("to
+/// get even"), an object ("the stolen ledger") or a location ("the mill at
+/// Montiel"). Either end may be a character or a Background entry.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Connection {
+    pub id: NodeId,
+    pub a: NodeId,
+    pub b: NodeId,
+    #[serde(default)]
+    pub kind: ConnectionKind,
+    /// What the tie is, in a few words.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+}
+
+impl Connection {
+    /// The end that isn't `me`, if `me` is one of them.
+    pub fn other(&self, me: NodeId) -> Option<NodeId> {
+        if self.a == me {
+            Some(self.b)
+        } else if self.b == me {
+            Some(self.a)
+        } else {
+            None
+        }
+    }
+}
+
+/// Something only some of the cast know: who knows it from the start, who
+/// learns it in which section, and where the reader learns it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Secret {
+    pub id: NodeId,
+    pub text: String,
+    /// The characters or Background entries it's about.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub about: Vec<NodeId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub knowers: Vec<Knower>,
+    /// The section where the reader finds out, if they do yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revealed_in: Option<NodeId>,
+}
+
+/// Someone who knows a secret, and the section where they learn it (`None`
+/// when they know it from the start).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Knower {
+    pub who: NodeId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learns_in: Option<NodeId>,
+}
+
+impl Secret {
+    pub fn involves(&self, id: NodeId) -> bool {
+        self.about.contains(&id) || self.knowers.iter().any(|k| k.who == id)
+    }
+
+    /// Mark `who` as knowing it (from the start) or not. Returns a change.
+    pub fn set_knows(&mut self, who: NodeId, knows: bool) -> bool {
+        let has = self.knowers.iter().any(|k| k.who == who);
+        if knows && !has {
+            self.knowers.push(Knower { who, learns_in: None });
+        } else if !knows && has {
+            self.knowers.retain(|k| k.who != who);
+        }
+        knows != has
+    }
+
+    /// Mark it as about `id` or not. Returns a change.
+    pub fn set_about(&mut self, id: NodeId, on: bool) -> bool {
+        let has = self.about.contains(&id);
+        if on && !has {
+            self.about.push(id);
+        } else if !on && has {
+            self.about.retain(|a| *a != id);
+        }
+        on != has
+    }
+}
+
+/// The four kinds of tie in a *Fiasco* set-up, and one for anything else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionKind {
+    #[default]
+    Relationship,
+    Need,
+    Object,
+    Location,
+    /// Also what a kind from a newer Wordmill reads as.
+    #[serde(other)]
+    Other,
+}
+
+impl ConnectionKind {
+    pub const ALL: [ConnectionKind; 5] = [
+        ConnectionKind::Relationship,
+        ConnectionKind::Need,
+        ConnectionKind::Object,
+        ConnectionKind::Location,
+        ConnectionKind::Other,
+    ];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            ConnectionKind::Relationship => "Relationship",
+            ConnectionKind::Need => "Need",
+            ConnectionKind::Object => "Object",
+            ConnectionKind::Location => "Location",
+            ConnectionKind::Other => "Other",
+        }
+    }
+
+    /// An example, shown in an empty label.
+    pub fn hint(self) -> &'static str {
+        match self {
+            ConnectionKind::Relationship => "estranged siblings",
+            ConnectionKind::Need => "to get even with them",
+            ConnectionKind::Object => "the stolen ledger",
+            ConnectionKind::Location => "where they first met",
+            ConnectionKind::Other => "what ties them",
+        }
+    }
+}
+
 /// The book-wide steps of the Snowflake worksheet, each growing out of the
 /// one before: a sentence, a paragraph, a page, then four pages. The
 /// character and scene steps use the Characters entries and the outline.
@@ -709,8 +838,8 @@ pub enum DropPos {
 /// 6: section status. 7: section point of view. 8: section labels.
 /// 9: facts and who's here. 10: dismissed story checks. 11: front and back
 /// matter. 12: plotlines. 13: the timeline. 14: the Snowflake worksheet.
-/// 15: character questionnaires.
-pub const FORMAT_VERSION: u32 = 15;
+/// 15: character questionnaires. 16: connections and secrets.
+pub const FORMAT_VERSION: u32 = 16;
 
 /// Optional writing goals for a book. Each is off until the author sets it,
 /// and they only ever describe what has been written, never what hasn't.
@@ -829,6 +958,12 @@ pub struct Book {
     /// The Snowflake worksheet's book-wide summaries.
     #[serde(default, skip_serializing_if = "Snowflake::is_empty")]
     pub snowflake: Snowflake,
+    /// Ties between characters and Background entries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<Connection>,
+    /// What only some of the cast know, and where they learn it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<Secret>,
     next_id: NodeId,
 }
 
@@ -851,6 +986,8 @@ impl Default for Book {
             plotlines: Vec::new(),
             timeline: Vec::new(),
             snowflake: Snowflake::default(),
+            connections: Vec::new(),
+            secrets: Vec::new(),
             next_id: 1,
         };
         book.add_child(None, "Chapter 1");
@@ -1216,14 +1353,62 @@ impl Book {
         out
     }
 
+    /// Whether `id` is a character or a Background entry.
+    pub fn is_bible_entry(&self, id: NodeId) -> bool {
+        self.characters.iter().any(|c| c.id == id) || self.world.iter().any(|e| e.id == id)
+    }
+
+    /// Connect two different characters or Background entries. Returns the
+    /// new connection, or `None` if either isn't one or they're the same.
+    pub fn add_connection(&mut self, a: NodeId, b: NodeId, kind: ConnectionKind) -> Option<NodeId> {
+        if a == b || !self.is_bible_entry(a) || !self.is_bible_entry(b) {
+            return None;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        self.connections.push(Connection { id, a, b, kind, ..Connection::default() });
+        Some(id)
+    }
+
+    pub fn remove_connection(&mut self, id: NodeId) -> bool {
+        let before = self.connections.len();
+        self.connections.retain(|c| c.id != id);
+        self.connections.len() != before
+    }
+
+    /// A new secret, known by `knower` from the start or about `about`.
+    pub fn add_secret(&mut self, knower: Option<NodeId>, about: Option<NodeId>) -> NodeId {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.secrets.push(Secret {
+            id,
+            knowers: knower.map(|who| Knower { who, learns_in: None }).into_iter().collect(),
+            about: about.into_iter().collect(),
+            ..Secret::default()
+        });
+        id
+    }
+
+    pub fn remove_secret(&mut self, id: NodeId) -> bool {
+        let before = self.secrets.len();
+        self.secrets.retain(|s| s.id != id);
+        self.secrets.len() != before
+    }
+
     /// Delete a Background entry and untag it from every section.
     pub fn remove_world_entry(&mut self, id: NodeId) {
         self.world.retain(|e| e.id != id);
         self.forget(id);
     }
 
-    /// Clear a deleted character or entry from POVs and appearances.
+    /// Clear a deleted character or entry from POVs, appearances and
+    /// connections.
     fn forget(&mut self, id: NodeId) {
+        self.connections.retain(|c| c.other(id).is_none());
+        for s in &mut self.secrets {
+            s.set_knows(id, false);
+            s.set_about(id, false);
+        }
         fn clear(nodes: &mut [Node], id: NodeId) {
             for n in nodes {
                 if n.pov == Some(id) {
@@ -1960,6 +2145,20 @@ mod tests {
         // 0.6.9: format 11, front and back matter stored as set.
         let (b, _) = parse_book(&book(11, r#"{"id":1,"title":"One"},{"id":2,"title":"Coda","kind":"Front"}"#, "")).unwrap();
         assert_eq!(b.find(2).unwrap().kind(), NodeKind::Front);
+        // 0.11.0: format 16, connections and secrets; a connection kind from a
+        // newer Wordmill reads as Other.
+        let cs = r#","connections":[{"id":7,"a":5,"b":6,"kind":"object","label":"the deed"},{"id":8,"a":6,"b":5,"kind":"rumour"}]"#;
+        let (b, newer) = parse_book(&book(16, r#"{"id":1,"title":"One"}"#, cs)).unwrap();
+        assert!(!newer);
+        assert_eq!(b.connections[0].kind, ConnectionKind::Object);
+        assert_eq!(b.connections[0].label, "the deed");
+        assert_eq!(b.connections[1].kind, ConnectionKind::Other);
+        let ss = r#","secrets":[{"id":7,"text":"The inn is mortgaged","about":[6],"knowers":[{"who":5},{"who":5,"learns_in":1}],"revealed_in":1}]"#;
+        let (b, newer) = parse_book(&book(16, r#"{"id":1,"title":"One"}"#, ss)).unwrap();
+        assert!(!newer);
+        assert_eq!(b.secrets[0].about, [6]);
+        assert_eq!(b.secrets[0].knowers[1], Knower { who: 5, learns_in: Some(1) });
+        assert_eq!(b.secrets[0].revealed_in, Some(1));
         // A book from a newer Wordmill is flagged.
         let (_, newer) = parse_book(&book(FORMAT_VERSION + 1, "", "")).unwrap();
         assert!(newer);
@@ -2006,6 +2205,66 @@ mod tests {
         // A book without plotlines doesn't mention them.
         let json = serde_json::to_string(&Book::default()).unwrap();
         assert!(!json.contains("plot"));
+    }
+
+    #[test]
+    fn connections_are_saved_and_forgotten_with_either_end() {
+        let mut b = Book::default();
+        let quixote = b.add_character("Quixote");
+        let sancho = b.add_character("Sancho");
+        let helmet = b.add_world_entry("Object", "Mambrino's helmet");
+        let squire = b.add_connection(quixote, sancho, ConnectionKind::Relationship).unwrap();
+        let want = b.add_connection(sancho, helmet, ConnectionKind::Object).unwrap();
+        assert_eq!(b.add_connection(quixote, quixote, ConnectionKind::Need), None, "not with itself");
+        assert_eq!(b.add_connection(quixote, 999, ConnectionKind::Need), None, "no such entry");
+        assert_eq!(b.add_connection(quixote, b.roots[0].id, ConnectionKind::Need), None, "not a section");
+        b.connections[0].label = "knight and squire".into();
+        let of = |b: &Book, id| b.connections.iter().filter(|c| c.other(id).is_some()).map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(of(&b, sancho), [squire, want]);
+        assert_eq!(b.connections[0].other(sancho), Some(quixote));
+        assert_eq!(b.connections[0].other(helmet), None);
+        // Saved and read back.
+        let (back, _) = parse_book(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert_eq!(back.connections, b.connections);
+        // Deleting either end deletes the connection.
+        b.remove_world_entry(helmet);
+        assert_eq!(of(&b, sancho), [squire]);
+        b.remove_character(quixote);
+        assert!(b.connections.is_empty());
+        assert!(!b.remove_connection(squire));
+        // A book without connections doesn't mention them.
+        assert!(!serde_json::to_string(&Book::default()).unwrap().contains("connections"));
+    }
+
+    #[test]
+    fn secrets_are_saved_and_forget_deleted_entries_but_not_trashed_sections() {
+        let mut b = Book::default();
+        let one = b.roots[0].id;
+        let three = b.add_child(None, "Three").unwrap();
+        let mara = b.add_character("Mara");
+        let tobin = b.add_character("Tobin");
+        let inn = b.add_world_entry("Place", "The Inn");
+        let s = b.add_secret(Some(mara), Some(inn));
+        let sec = b.secrets.iter_mut().find(|x| x.id == s).unwrap();
+        sec.text = "The inn is mortgaged to the duke".into();
+        assert!(sec.set_knows(tobin, true));
+        assert!(!sec.set_knows(tobin, true), "already knows");
+        sec.knowers[1].learns_in = Some(three);
+        sec.revealed_in = Some(three);
+        assert!(sec.involves(inn) && sec.involves(tobin) && !sec.involves(one));
+        // Saved and read back.
+        let (back, _) = parse_book(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert_eq!(back.secrets, b.secrets);
+        // A section in the trash keeps its place in the secret, to come back to.
+        b.remove(three);
+        assert_eq!(b.secrets[0].revealed_in, Some(three));
+        // Deleting a character or entry takes them out of it.
+        b.remove_character(mara);
+        b.remove_world_entry(inn);
+        assert_eq!(b.secrets[0].knowers, [Knower { who: tobin, learns_in: Some(three) }]);
+        assert!(b.secrets[0].about.is_empty());
+        assert!(b.remove_secret(s));
+        assert!(!serde_json::to_string(&Book::default()).unwrap().contains("secrets"));
     }
 
     #[test]

@@ -2,11 +2,11 @@
 
 use crate::{editor, format, search};
 use crate::editor::FormatCmd;
-use crate::model::NodeId;
+use crate::model::{Book, NodeId};
 use eframe::egui::{Align2, FontId, Sense, Stroke, self, vec2};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use super::{App, bible, questionnaire};
+use super::{App, bible, connections, questionnaire, secrets};
 
 impl App {
     /// (id, searchable names) for every character and world entry.
@@ -239,8 +239,13 @@ impl App {
         let mut jump: Option<bible::Jump> = None;
         let mut delete = false;
         let mut find_it: Option<String> = None;
+        let (people, places) = bible::cast(&self.book);
+        let sections = secrets::section_choices(&self.book);
+        let mut conn_action = None;
+        let mut secret_action = None;
         let App { book, dirty, fmt_focus, font_size, .. } = self;
-        let Some(e) = book.find_world_mut(id) else { return };
+        let Book { world, connections, secrets, .. } = book;
+        let Some(e) = world.iter_mut().find(|e| e.id == id) else { return };
 
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| ui.push_id(id, |ui| {
@@ -324,6 +329,14 @@ impl App {
                         }
                     });
                     ui.separator();
+                    let (c, a) = connections::connections_ui(ui, id, connections, &people, &places);
+                    *dirty |= c;
+                    conn_action = a;
+                    ui.separator();
+                    let (c, a) = secrets::secrets_ui(ui, id, secrets, &people, &places, &sections);
+                    *dirty |= c;
+                    secret_action = a;
+                    ui.separator();
                     jump = bible::appearances_ui(
                         ui,
                         &apps,
@@ -334,6 +347,12 @@ impl App {
             }));
         });
 
+        if let Some(a) = conn_action {
+            self.connection_action(id, a);
+        }
+        if let Some(a) = secret_action {
+            self.secret_action(id, a);
+        }
         if let Some(j) = jump {
             self.follow(j);
         }
@@ -435,8 +454,13 @@ impl App {
         let mut jump: Option<bible::Jump> = None;
         let mut delete = false;
         let mut find_it: Option<String> = None;
+        let (people, places) = bible::cast(&self.book);
+        let sections = secrets::section_choices(&self.book);
+        let mut conn_action = None;
+        let mut secret_action = None;
         let App { book, dirty, .. } = self;
-        let Some(c) = book.find_character_mut(id) else { return };
+        let Book { characters, connections, secrets, .. } = book;
+        let Some(c) = characters.iter_mut().find(|c| c.id == id) else { return };
 
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             egui::Frame::NONE.inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| ui.push_id(id, |ui| {
@@ -550,6 +574,14 @@ impl App {
                         }
                     });
                     ui.separator();
+                    let (changed, a) = connections::connections_ui(ui, id, connections, &people, &places);
+                    *dirty |= changed;
+                    conn_action = a;
+                    ui.separator();
+                    let (changed, a) = secrets::secrets_ui(ui, id, secrets, &people, &places, &sections);
+                    *dirty |= changed;
+                    secret_action = a;
+                    ui.separator();
                     if appearances {
                         ui.scroll_to_cursor(Some(egui::Align::TOP));
                     }
@@ -570,6 +602,12 @@ impl App {
                     Err(e) => self.message = format!("Read failed: {e}"),
                 }
             }
+        if let Some(a) = conn_action {
+            self.connection_action(id, a);
+        }
+        if let Some(a) = secret_action {
+            self.secret_action(id, a);
+        }
         if remove_image {
             self.snapshot();
             if let Some(c) = self.book.find_character_mut(id) {

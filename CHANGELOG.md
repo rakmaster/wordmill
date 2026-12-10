@@ -31,11 +31,24 @@ below when it changes.
   - Esc in Insert mode returns to Normal mode. In focus mode, pressing Esc twice quickly leaves it, so one Esc too many doesn't.
   - vi keeps its own undo for each section: each command is one step, and so is each visit to Insert mode, a macro, or a `.`.
   - Limits keep one keystroke from freezing the editor: it plays back at most 10,000 keys through macros and `.`, and pastes or retypes at most 1,000,000 characters (`100000p`, `5000ihi`). Past either, it stops with a message in the status bar, back in Normal mode, and the text stays editable.
+- **Connections.** Each character and Background page has a **Connections** list: what ties them to the rest of the cast and the world, after the set-up of the game *Fiasco*.
+  - **+ Connection** picks the other end, a character or a Background entry. The connection shows on the pages at both ends.
+  - Choose a kind (**Relationship**, **Need**, **Object**, **Location** or **Other**), say what it is in a few words ("estranged siblings", "to get even", "the stolen ledger"), and add notes.
+  - Click the other end's name to open its page. Connections are grouped by kind.
+  - Deleting a character or entry deletes its connections.
+- **Secrets.** Each character and Background page has a **Secrets** list: what only some of the cast know.
+  - **+ Secret** starts one, known by this character (or, on a Background page, about this entry). Write what it is.
+  - **+ Who knows** adds a character or entry who knows it. Each knows it **from the start** or learns it in a section you choose.
+  - **About** says who or what it concerns, and **The reader finds out in** marks where the reader learns it.
+  - A secret shows on the page of everyone who knows it and everything it's about.
+  - Above a section's text, a line names each secret learned there and each the reader finds out there.
+  - Deleting a character or entry takes them out of its secrets. A section in the trash keeps its place in a secret and comes back with it.
 
 ### Changed
 
 - **Check on save is the default.** Spelling and grammar underlines no longer change while you type. Choose **As you type** in Settings → Editor for the earlier behaviour.
 - **Faster typing in long books.** The status bar counts the book's words twice a second instead of on every keystroke.
+- **Book format version 16.** Connections and secrets are saved in the book. A format 15 book opens as before and keeps everything when saved as format 16. A format 16 book opened in an older Wordmill opens without its file path, so Save there asks for a new file instead of dropping them.
 
 ## [0.10.3] - 2026-12-09
 
