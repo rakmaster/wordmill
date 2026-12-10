@@ -31,6 +31,7 @@ mod story_checks;
 mod templates;
 mod theme;
 mod versions;
+mod vi;
 mod writing_log;
 
 /// The app version, from `Cargo.toml`. Release tags are `v` + this.
@@ -52,18 +53,19 @@ fn window_icon() -> eframe::egui::IconData {
 }
 
 fn main() -> eframe::Result {
+    let shots = shots::from_args();
+    // A see-through window has to be asked for when it opens, so the opacity
+    // setting is read here; changing it from solid takes a restart.
+    let transparent = shots.is_none() && settings::Settings::load().opacity < 1.0;
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 820.0])
             .with_title("Wordmill")
-            .with_icon(window_icon()),
+            .with_icon(window_icon())
+            .with_transparent(transparent),
         ..Default::default()
     };
-    eframe::run_native(
-        "Wordmill",
-        options,
-        Box::new(|cc| Ok(Box::new(app::App::new(cc, shots::from_args())))),
-    )
+    eframe::run_native("Wordmill", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, shots, transparent)))))
 }
 
 #[cfg(test)]

@@ -516,7 +516,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         let original = "alpha [[private]] café and **bold** text.";
         app.book.roots[0].body = original.into();
         app.format_jump = Some(3);
@@ -612,7 +612,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         let frame = |app: &mut App| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),

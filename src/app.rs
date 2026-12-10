@@ -115,11 +115,16 @@ enum GenState {
     Stale(PathBuf, Option<String>),
 }
 
-/// The panel colour pulled `t` of the way toward the text colour: a slightly
-/// darker shade in light mode and a lighter one in dark mode.
+/// The panel colour moved `t` of the way toward the text colour (a slightly
+/// darker shade in light mode, a lighter one in dark mode), keeping the
+/// panel's opacity.
 fn shade(v: &egui::Visuals, t: f32) -> Color32 {
-    v.panel_fill.lerp_to_gamma(v.text_color(), t)
+    let opacity = v.panel_fill.a() as f32 / 255.0;
+    v.panel_fill.to_opaque().lerp_to_gamma(v.text_color(), t).gamma_multiply(opacity)
 }
+
+/// How often the status bar recounts the book's words while it has changes.
+const WORD_COUNT_SECS: f64 = 0.5;
 
 fn fmt_thousands(n: usize) -> String {
     let s = n.to_string();
@@ -264,6 +269,7 @@ mod labels;
 mod cards;
 mod notes;
 mod bible;
+mod vi_keys;
 mod checks;
 mod header;
 mod plot;
@@ -338,6 +344,34 @@ pub struct App {
     grammar_on: bool,
     /// Grammar rules turned off in Settings or from the right-click menu.
     grammar_off: Vec<String>,
+    /// Check spelling and grammar as you type, or only when you save.
+    check_on: crate::settings::CheckOn,
+    /// What the open section's checks found at the last save.
+    check_memo: Option<editor::Checked>,
+    /// The editor as a console: monospace, 80 columns, no animations.
+    terminal: bool,
+    /// vi keys in the editor, and their state.
+    vi_on: bool,
+    vi: crate::vi::Vi,
+    /// Keys taken from egui for vi before the editor runs.
+    vi_keys: Vec<crate::vi::ViKey>,
+    vi_effects: Vec<crate::vi::Effect>,
+    vi_layout: Option<(String, std::sync::Arc<egui::Galley>)>,
+    vi_shown: Option<((usize, usize), crate::vi::Cur)>,
+    /// The section vi is in; another one starts afresh.
+    vi_node: Option<NodeId>,
+    /// When Esc was last pressed in focus mode with vi keys on; a second
+    /// press soon after leaves.
+    vi_esc_at: f64,
+    /// The window background's opacity; only below 1 when `transparent`.
+    opacity: f32,
+    /// Whether the window was opened see-through. Without it, opacity
+    /// below 1 waits for a restart.
+    transparent: bool,
+    /// The appearance last installed: (opacity, terminal).
+    look_applied: (f32, bool),
+    /// The book's word count and when it was counted, for the status bar.
+    word_total: (f64, usize),
     spell_open: bool,
     /// The Story checks window.
     checks_open: bool,
@@ -493,9 +527,9 @@ enum HistoryConfirm {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, shots_dir: Option<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, shots_dir: Option<PathBuf>, transparent: bool) -> Self {
         editor::install_fonts(&cc.egui_ctx);
-        crate::theme::apply(&cc.egui_ctx);
+        crate::theme::apply(&cc.egui_ctx, 1.0, false);
         let book = Book::default();
         let selected = book.roots.first().map(|n| n.id);
         let (api_key, key_source) = elevenlabs::load_key();
@@ -534,6 +568,21 @@ impl App {
             grammar: GrammarChecker::new(Some(cc.egui_ctx.clone())),
             grammar_on: true,
             grammar_off: Vec::new(),
+            check_on: crate::settings::CheckOn::Save,
+            check_memo: None,
+            terminal: false,
+            vi_on: false,
+            vi: crate::vi::Vi::new(),
+            vi_keys: Vec::new(),
+            vi_effects: Vec::new(),
+            vi_layout: None,
+            vi_shown: None,
+            vi_node: None,
+            vi_esc_at: f64::NEG_INFINITY,
+            opacity: 1.0,
+            transparent,
+            look_applied: (1.0, false),
+            word_total: (f64::NEG_INFINITY, 0),
             spell_open: false,
             checks_open: false,
             checks_cache: None,
@@ -672,7 +721,8 @@ impl App {
 impl eframe::App for App {
     /// In screenshot mode, keep the real pointer out so nothing is hovered,
     /// and feed in the right-click that opens the spelling menu.
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.vi_capture(ctx, raw);
         let Some(sh) = &mut self.shots else { return };
         raw.events.retain(|e| {
             !matches!(
@@ -701,9 +751,21 @@ impl eframe::App for App {
         }
     }
 
+    /// Clear to nothing, so a see-through window shows the desktop behind
+    /// the panels; an opaque window's panels cover it anyway.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        [0.0; 4]
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let look = (if self.transparent { self.opacity } else { 1.0 }, self.terminal);
+        if look != self.look_applied {
+            crate::theme::apply(&ctx, look.0, look.1);
+            self.look_applied = look;
+        }
         self.drive_shots(&ctx);
+        self.vi_effects(&ctx);
         self.save_settings_if_changed(&ctx);
         self.tick_sprint(&ctx);
         let mut fmt: Option<FormatCmd> = None;
@@ -1007,7 +1069,7 @@ mod tests {
         std::fs::write(&path, original).unwrap();
         let start = std::time::Instant::now();
         let context = eframe::CreationContext::_new_kittest(egui::Context::default());
-        let mut app = App::new(&context, None);
+        let mut app = App::new(&context, None, false);
         println!("Headless app initialization: {:.2?}", start.elapsed());
         let start = std::time::Instant::now();
         app.read_book(&path).unwrap();
@@ -1074,7 +1136,7 @@ mod tests {
         let path = std::env::var_os("WORDMILL_LONG_BOOK").expect("set WORDMILL_LONG_BOOK");
         let ctx = egui::Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         app.read_book(std::path::Path::new(&path)).unwrap();
         let section = app.book.roots[0].id;
         app.selected = Some(section);
@@ -1117,7 +1179,7 @@ mod tests {
         let bytes = serde_json::to_string(&original).unwrap();
         std::fs::write(&path, &bytes).unwrap();
         let context = eframe::CreationContext::_new_kittest(egui::Context::default());
-        let mut app = App::new(&context, None);
+        let mut app = App::new(&context, None, false);
         app.read_book(&path).unwrap();
         assert!(app.path.is_none());
         assert!(app.message.contains("newer version"));
@@ -1132,7 +1194,7 @@ mod tests {
     #[test]
     fn a_no_op_preserves_a_full_undo_history() {
         let context = eframe::CreationContext::_new_kittest(egui::Context::default());
-        let mut app = App::new(&context, None);
+        let mut app = App::new(&context, None, false);
         for i in 0..MAX_UNDO {
             app.book.title = format!("Draft {i}");
             app.snapshot();

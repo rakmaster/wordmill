@@ -137,7 +137,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         app.book.roots[0].body = "The harbour opened into another harbour.".into();
         app.find.open = true;
         app.find.focus = true;
