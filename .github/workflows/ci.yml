@@ -17,6 +17,7 @@ jobs:
 
   portable-build:
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}

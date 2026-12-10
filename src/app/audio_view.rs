@@ -782,7 +782,7 @@ impl App {
         let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
         #[cfg(not(target_os = "macos"))]
         if let Some(dir) = path.parent() {
-            let _ = webbrowser_open(dir);
+            let _ = super::webbrowser_open(dir);
         }
     }
 
