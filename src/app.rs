@@ -288,6 +288,7 @@ mod page_formatting;
 mod dialogs;
 mod audio_view;
 mod launcher;
+mod help;
 
 /// Book-wide attribution stats and flagged lines, keyed by a hash.
 type AttributionCache = (u64, crate::audio::Stats, Vec<(NodeId, String)>);
@@ -454,6 +455,9 @@ pub struct App {
     message: String,
     last_title: String,
     launcher: bool,
+    walkthrough_step: Option<usize>,
+    walkthrough_seen: bool,
+    contextual_help: bool,
     recents: Vec<PathBuf>,
     launcher_error: String,
     splash_texture: Option<egui::TextureHandle>,
@@ -606,6 +610,9 @@ impl App {
             message: String::new(),
             last_title: String::new(),
             launcher: true,
+            walkthrough_step: None,
+            walkthrough_seen: false,
+            contextual_help: true,
             recents: crate::recents::load(),
             contact: crate::contact::Contact::load(),
             pdf_open: false,
@@ -623,6 +630,9 @@ impl App {
             app.start_shots(&cc.egui_ctx, dir);
         } else {
             app.apply_settings(&cc.egui_ctx, crate::settings::Settings::load());
+            if !app.walkthrough_seen {
+                app.walkthrough_step = Some(0);
+            }
         }
         app
     }
@@ -631,6 +641,7 @@ impl App {
 impl App {
     /// Dialogs and floating windows, drawn over whichever view is showing.
     fn windows(&mut self, ctx: &egui::Context) {
+        self.walkthrough_ui(ctx);
         self.sprint_done_window(ctx);
         if self.spell_open {
             self.spelling_window(ctx);
@@ -742,6 +753,8 @@ impl eframe::App for App {
                     MenuAction::ToggleGrammar => self.grammar_on = !self.grammar_on,
                     MenuAction::FocusMode => self.toggle_focus(&ctx),
                     MenuAction::Settings => self.settings_open = true,
+                    MenuAction::HowTo => ctx.open_url(egui::OpenUrl::new_tab(help::HOW_TO)),
+                    MenuAction::Walkthrough => self.walkthrough_step = Some(0),
                     MenuAction::ReportProblem => {
                         ctx.open_url(egui::OpenUrl::new_tab(reporting::report_url()));
                     }
@@ -754,7 +767,10 @@ impl eframe::App for App {
         }
 
         if self.launcher {
+            #[cfg(not(target_os = "macos"))]
+            ui.menu_button("Help", |ui| self.help_menu(ui));
             self.launcher_ui(ui);
+            self.windows(&ctx);
             return;
         }
 
@@ -944,6 +960,9 @@ impl eframe::App for App {
                 if ui.button("Settings…").clicked() {
                     self.settings_open = true;
                 }
+                #[cfg(not(target_os = "macos"))]
+                ui.menu_button("Help", |ui| self.help_menu(ui));
+
             });
         });
 

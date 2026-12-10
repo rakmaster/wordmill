@@ -34,6 +34,6 @@ body:
     id: os_version
     attributes:
       label: Operating system and version
-      placeholder: macOS 27.3
+      placeholder: Include the operating system name and version
     validations:
       required: true

@@ -75,7 +75,10 @@ impl App {
         let mut open = self.pdf_open;
         let mut export = false;
         egui::Window::new("Export PDF").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            ui.label(egui::RichText::new("Page size").small().weak());
+            ui.horizontal(|ui| {
+                ui.label("Page size");
+                super::help::tip(ui, self.contextual_help, "export-pdf", "Use a reading copy for screen or home printing, or a trim size for a print interior.");
+            });
             egui::ComboBox::from_id_salt("pdf_size").selected_text(self.pdf_size.label()).width(220.0).show_ui(ui, |ui| {
                 for size in PageSize::ALL {
                     ui.selectable_value(&mut self.pdf_size, size, size.label());

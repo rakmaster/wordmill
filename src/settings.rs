@@ -13,6 +13,8 @@ use crate::pdf::PageSize;
 #[serde(default)]
 pub struct Settings {
     pub font_size: f32,
+    pub walkthrough_seen: bool,
+    pub contextual_help: bool,
     pub manuscript_layout: bool,
     pub theme: Theme,
     pub spellcheck: bool,
@@ -34,6 +36,8 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             font_size: 20.0,
+            walkthrough_seen: false,
+            contextual_help: true,
             manuscript_layout: true,
             theme: Theme::System,
             spellcheck: true,
@@ -84,7 +88,7 @@ impl Topic {
     /// Words a search for this topic's settings might use.
     pub fn keywords(self) -> &'static str {
         match self {
-            Topic::Editor => "font size text manuscript layout double spacing indent spelling spellcheck dictionary",
+            Topic::Editor => "font size text manuscript layout double spacing indent spelling spellcheck dictionary contextual help",
             Topic::Grammar => "grammar checking harper checks rules punctuation underline blue",
             Topic::Appearance => "theme dark light system colors mode",
             Topic::Manuscripts => "contact title page legal name pen name address phone email word odt agent",
@@ -175,6 +179,8 @@ mod tests {
     fn round_trips_through_json() {
         let s = Settings {
             font_size: 24.0,
+            walkthrough_seen: true,
+            contextual_help: false,
             manuscript_layout: false,
             theme: Theme::Dark,
             spellcheck: false,

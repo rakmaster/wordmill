@@ -27,6 +27,21 @@ fn os_version() -> String {
     {
         return format!("macOS {}", version.trim());
     }
+    #[cfg(target_os = "windows")]
+    if let Ok(output) = std::process::Command::new("cmd").args(["/C", "ver"]).output()
+        && output.status.success()
+    {
+        let version = String::from_utf8_lossy(&output.stdout);
+        if !version.trim().is_empty() {
+            return version.trim().into();
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(release) = std::fs::read_to_string("/etc/os-release")
+        && let Some(name) = release.lines().find_map(|line| line.strip_prefix("PRETTY_NAME="))
+    {
+        return name.trim_matches('"').into();
+    }
     std::env::consts::OS.into()
 }
 
