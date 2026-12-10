@@ -5,7 +5,7 @@ use crate::editor::{Env, FormatCmd, SpellAction};
 use crate::model::NodeKind;
 use crate::search::Match;
 use eframe::egui::{Align, Color32, FontFamily, FontId, Key, Sense, self, vec2};
-use super::{App, OutlineAction, Side, Tab, bible, cards, fmt_thousands, header, outline_filter, outline_rename_id, plot, title_rename_id};
+use super::{App, OutlineAction, Side, Tab, WORD_COUNT_SECS, bible, cards, fmt_thousands, header, outline_filter, outline_rename_id, plot, title_rename_id};
 
 impl App {
     /// The selected section: its type, title, synopsis and text. In focus mode
@@ -18,6 +18,16 @@ impl App {
             grammar,
             grammar_on,
             grammar_off,
+            check_on,
+            check_memo,
+            terminal,
+            vi_on,
+            vi,
+            vi_keys,
+            vi_effects,
+            vi_layout,
+            vi_shown,
+            vi_node,
             find,
             selected,
             font_size,
@@ -42,6 +52,19 @@ impl App {
         };
         let query = (find.open && !find.query.needle.is_empty()).then_some(&find.query);
         let mut spell_actions = Vec::new();
+        if *vi_node != Some(id) {
+            vi.reset();
+            *vi_node = Some(id);
+            *vi_layout = None;
+            *vi_shown = None;
+        }
+        let vi_env = vi_on.then(|| editor::ViEnv {
+            vi,
+            keys: std::mem::take(vi_keys),
+            effects: vi_effects,
+            layout: vi_layout,
+            shown: vi_shown,
+        });
         let mut env = Env {
             spell: spell_on.then_some(&*spell),
             grammar: grammar_on.then_some(&*grammar),
@@ -52,6 +75,9 @@ impl App {
             goto: goto.take(),
             font_size: *font_size,
             manuscript: *manuscript_format,
+            terminal: *terminal,
+            memo: (*check_on == crate::settings::CheckOn::Save).then_some(check_memo),
+            vi: vi_env,
             last_focus,
         };
         let povs = outline_filter::pov_choices(book);
@@ -64,7 +90,9 @@ impl App {
         egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(if focus { 0.0 } else { 12.0 });
-                ui.set_max_width(ui.available_width().max(1.0).min(if focus { 552.0 } else { 542.0 }));
+                // The terminal page widens to its 80 columns.
+                let column = if env.terminal { editor::terminal_page_width(env.font_size) } else if focus { 552.0 } else { 542.0 };
+                ui.set_max_width(ui.available_width().max(1.0).min(column));
                 let pov_color = book.find(id).and_then(|n| n.pov).and_then(|p| cards::pov_color(book, p));
                 let Some(node) = book.find_mut(id) else { return };
                 let top = ui.cursor().top();
@@ -149,9 +177,10 @@ impl App {
                     }
                     let rows = if focus { 40 } else { 24 };
                     let before = env.last_focus.is_some_and(|f| f == id);
-                    egui::Frame::NONE.fill(ui.visuals().extreme_bg_color)
+                    let page = if env.terminal { crate::theme::terminal_page(ui.visuals()) } else { ui.visuals().extreme_bg_color };
+                    egui::Frame::NONE.fill(page)
                         .corner_radius(3.0)
-                        .inner_margin(egui::Margin::symmetric(32, if focus { 10 } else { 24 }))
+                        .inner_margin(egui::Margin::symmetric(editor::PAGE_MARGIN, if focus { 10 } else { 24 }))
                         .show(ui, |ui| {
                             *dirty |= editor::body_editor(ui, node, &mut env, rows, fmt_focus);
                         });
@@ -161,6 +190,9 @@ impl App {
                 }
             });
         });
+        if !spell_actions.is_empty() {
+            *check_memo = None;
+        }
         for action in spell_actions {
             match action {
                 SpellAction::Ignore(word) => spell.add_word(&word),
@@ -189,7 +221,15 @@ impl App {
 
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let words = self.book.total_word_count();
+            // Counting a long book every frame slows typing; a few times a
+            // second is plenty for the status bar.
+            let now = ui.input(|i| i.time);
+            if now - self.word_total.0 > WORD_COUNT_SECS {
+                self.word_total = (now, self.book.total_word_count());
+            } else {
+                ui.ctx().request_repaint_after_secs(WORD_COUNT_SECS as f32);
+            }
+            let words = self.word_total.1;
             let count = match self.book.goals.percent(words) {
                 Some(pct) => format!(
                     "{} words · {} of {}",
@@ -229,6 +269,11 @@ impl App {
                     ui.label(format!("{} in section", fmt_thousands(n.word_count())));
                 }
             self.notes_status(ui);
+            let vi = self.vi.status();
+            if self.vi_on && !vi.is_empty() {
+                ui.separator();
+                ui.label(egui::RichText::new(vi).monospace().strong());
+            }
             ui.separator();
             ui.weak(
                 self.path
@@ -491,7 +536,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         let frame = |app: &mut App, events| {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
@@ -540,7 +585,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         app.book.roots[0].body = "One two. [[Check the opening]]".into();
         let frame = |app: &mut App, events| {
             let input = egui::RawInput {
@@ -589,7 +634,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         app.spell_on = false;
         app.grammar_on = false;
         app.book.roots[0].body = "First line\nSecond line\nThird line".into();

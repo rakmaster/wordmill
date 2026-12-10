@@ -94,11 +94,13 @@ fn widget(fill: Color32, button: Color32, border: Color32, fg: Color32) -> Widge
     }
 }
 
-fn visuals(p: &Palette) -> egui::Visuals {
+/// `opacity` below 1 lets the desktop show through the panels and the page;
+/// floating windows and controls stay solid so they read clearly.
+fn visuals(p: &Palette, opacity: f32) -> egui::Visuals {
     let mut v = if p.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-    v.panel_fill = p.window;
+    v.panel_fill = p.window.gamma_multiply(opacity);
     v.window_fill = p.window;
-    v.extreme_bg_color = p.content;
+    v.extreme_bg_color = p.content.gamma_multiply(opacity);
     v.faint_bg_color = p.separator.gamma_multiply(0.35);
     v.code_bg_color = p.separator.gamma_multiply(0.5);
     v.window_stroke = Stroke::new(1.0, p.separator);
@@ -145,7 +147,9 @@ fn visuals(p: &Palette) -> egui::Visuals {
     v
 }
 
-fn style(s: &mut egui::Style) {
+fn style(s: &mut egui::Style, terminal: bool) {
+    // A console answers at once: nothing slides or fades.
+    s.animation_time = if terminal { 0.0 } else { egui::Style::default().animation_time };
     s.spacing.item_spacing = Vec2::new(8.0, 6.0);
     s.spacing.button_padding = Vec2::new(10.0, 4.0);
     s.spacing.interact_size = Vec2::new(40.0, 24.0);
@@ -196,12 +200,20 @@ pub fn glass_face(rect: egui::Rect, fill: Color32, edge: Color32, dark: bool) ->
     ])
 }
 
-/// Install the Apple-style visuals for both appearances.
-pub fn apply(ctx: &egui::Context) {
+/// Install the Apple-style visuals for both appearances, with the window
+/// background at `opacity` and, for `terminal`, no animations.
+pub fn apply(ctx: &egui::Context, opacity: f32, terminal: bool) {
     for (theme, palette) in [(Theme::Light, &LIGHT), (Theme::Dark, &DARK)] {
-        ctx.style_mut_of(theme, style);
-        ctx.set_visuals_of(theme, visuals(palette));
+        ctx.style_mut_of(theme, |s| style(s, terminal));
+        ctx.set_visuals_of(theme, visuals(palette, opacity));
     }
+}
+
+/// The page behind the text in the terminal editor: near-black in dark mode,
+/// white in light mode, at the window's opacity.
+pub fn terminal_page(v: &egui::Visuals) -> Color32 {
+    let opacity = v.extreme_bg_color.a() as f32 / 255.0;
+    if v.dark_mode { rgb(0x141210).gamma_multiply(opacity) } else { v.extreme_bg_color }
 }
 
 /// Put the macOS system UI font (SF) first in the proportional family when it

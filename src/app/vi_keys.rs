@@ -1,0 +1,250 @@
+//! vi keys: taking them from egui before the editor runs, and carrying out
+//! what vi asks the app to do.
+
+use eframe::egui::{self, Key};
+use crate::editor;
+use super::{App, Tab};
+
+/// Two presses of Esc within this many seconds leave focus mode.
+pub(super) const ESC_TWICE_SECS: f64 = 0.6;
+
+impl App {
+    /// With vi keys on and the text focused, take the keys vi handles before
+    /// egui sees them. In Insert mode that's typing, Enter, Backspace and
+    /// Esc; elsewhere it's every key but shortcuts, so letters are commands,
+    /// and Ctrl-f, b, d and u page instead of finding or formatting. Ctrl-f
+    /// never opens Find while vi has the text: vi searches with `/`.
+    pub(super) fn vi_capture(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        use crate::vi::ViKey;
+        use egui::Event;
+        // Keys the editor didn't take last frame are stale now.
+        self.vi_keys.clear();
+        if !self.vi_on || self.shots.is_some() || self.tab != Tab::Edit {
+            return;
+        }
+        let Some(id) = self.selected else { return };
+        if ctx.memory(|m| m.focused()) != Some(editor::body_id(id)) {
+            return;
+        }
+        let insert = self.vi.is_insert();
+        let mut keys = Vec::new();
+        raw.events.retain(|e| match e {
+            Event::Text(t) => {
+                keys.extend(t.chars().map(ViKey::Char));
+                false
+            }
+            Event::Key { key, pressed, modifiers, .. } => {
+                let plain = modifiers.is_none() || *modifiers == egui::Modifiers::SHIFT;
+                let ctrl = modifiers.ctrl && !modifiers.alt && !modifiers.shift;
+                let k = match key {
+                    Key::Escape => Some(ViKey::Esc),
+                    Key::OpenBracket if ctrl => Some(ViKey::Esc),
+                    Key::Enter if plain => Some(ViKey::Enter),
+                    Key::Backspace if modifiers.is_none() => Some(ViKey::Backspace),
+                    Key::R if ctrl && !insert => Some(ViKey::Ctrl('r')),
+                    Key::F if ctrl && insert => return false,
+                    Key::F if ctrl => Some(ViKey::Ctrl('f')),
+                    Key::B if ctrl && !insert => Some(ViKey::Ctrl('b')),
+                    Key::D if ctrl && !insert => Some(ViKey::Ctrl('d')),
+                    Key::U if ctrl && !insert => Some(ViKey::Ctrl('u')),
+                    Key::ArrowLeft if !insert && plain => Some(ViKey::Left),
+                    Key::ArrowRight if !insert && plain => Some(ViKey::Right),
+                    Key::ArrowUp if !insert && plain => Some(ViKey::Up),
+                    Key::ArrowDown if !insert && plain => Some(ViKey::Down),
+                    _ => None,
+                };
+                if let Some(k) = k {
+                    if *pressed {
+                        keys.push(k);
+                    }
+                    return false;
+                }
+                insert || modifiers.command || modifiers.ctrl || modifiers.mac_cmd
+            }
+            Event::Ime(_) => insert,
+            _ => true,
+        });
+        self.vi_keys.extend(keys);
+    }
+
+    /// Do what vi asked for last frame.
+    pub(super) fn vi_effects(&mut self, ctx: &egui::Context) {
+        for e in std::mem::take(&mut self.vi_effects) {
+            match e {
+                crate::vi::Effect::Save => {
+                    self.save(false);
+                }
+                crate::vi::Effect::Leave => {
+                    if self.focus.is_some() {
+                        self.toggle_focus(ctx);
+                    }
+                }
+                crate::vi::Effect::Escape => {
+                    if self.focus.is_some() && self.esc_twice(ctx) {
+                        self.toggle_focus(ctx);
+                    }
+                }
+                crate::vi::Effect::Copy(text) => ctx.copy_text(text),
+                crate::vi::Effect::Message(m) => self.message = m,
+            }
+        }
+    }
+
+    /// Note an Esc, and whether it's the second of two in quick succession.
+    pub(super) fn esc_twice(&mut self, ctx: &egui::Context) -> bool {
+        let now = ctx.input(|i| i.time);
+        let twice = now - self.vi_esc_at < ESC_TWICE_SECS;
+        self.vi_esc_at = if twice { f64::NEG_INFINITY } else { now };
+        // Repaint when the window closes, to clear "Esc again" in the corner.
+        ctx.request_repaint_after_secs(ESC_TWICE_SECS as f32);
+        twice
+    }
+
+    /// Whether an Esc is waiting for a second one.
+    pub(super) fn esc_pending(&self, ctx: &egui::Context) -> bool {
+        ctx.input(|i| i.time) - self.vi_esc_at < ESC_TWICE_SECS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::text_edit::TextEditState;
+
+    /// Real key events through the input hook and the editor, as a keyboard
+    /// sends them, with the clock at `time`.
+    fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>, time: f64) -> Vec<egui::Event> {
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+            events,
+            time: Some(time),
+            ..Default::default()
+        };
+        app.vi_capture(ctx, &mut raw);
+        let passed = raw.events.clone();
+        let mut out = ctx.run_ui(raw, |ui| {
+            app.vi_effects(ui.ctx());
+            app.edit_tab(ui, None);
+        });
+        out.textures_delta.clear();
+        passed
+    }
+
+    fn key(key: Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    /// An app with vi keys on and the text focused, in Normal mode.
+    fn focused(text: &str) -> (egui::Context, App) {
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, None, false);
+        app.vi_on = true;
+        app.book.roots[0].body = text.into();
+        let id = app.book.roots[0].id;
+        app.selected = Some(id);
+        frame(&ctx, &mut app, vec![], 0.0);
+        ctx.memory_mut(|m| m.request_focus(editor::body_id(id)));
+        frame(&ctx, &mut app, vec![], 0.0);
+        // Focus puts the cursor at the end; start from the top.
+        frame(&ctx, &mut app, vec![egui::Event::Text("gg".into())], 0.0);
+        assert_eq!(cursor(&ctx, &app), 0);
+        (ctx, app)
+    }
+
+    fn cursor(ctx: &egui::Context, app: &App) -> usize {
+        let id = editor::body_id(app.book.roots[0].id);
+        TextEditState::load(ctx, id).unwrap().cursor.char_range().unwrap().primary.index.0
+    }
+
+    #[test]
+    fn braces_typed_on_the_keyboard_jump_paragraphs() {
+        // Paragraphs with blank lines between them: each press reaches the
+        // next paragraph's text, not the blank line before it.
+        let text = "One para.\n\nTwo para.\n\nThree.";
+        let (ctx, mut app) = focused(text);
+        let brace = |c: &str, k| vec![key(k, egui::Modifiers::SHIFT), egui::Event::Text(c.into())];
+        frame(&ctx, &mut app, brace("}", Key::CloseBracket), 0.1);
+        assert_eq!(cursor(&ctx, &app), 11);
+        frame(&ctx, &mut app, brace("}", Key::CloseBracket), 0.2);
+        assert_eq!(cursor(&ctx, &app), 22);
+        frame(&ctx, &mut app, brace("{", Key::OpenBracket), 0.3);
+        assert_eq!(cursor(&ctx, &app), 11);
+        assert_eq!(app.book.roots[0].body, text, "nothing typed");
+    }
+
+    #[test]
+    fn braces_jump_whole_hard_wrapped_paragraphs() {
+        // Enter at the end of every line, blank lines between paragraphs.
+        let text = "One a\nOne b\nOne c\n\nTwo a\nTwo b\n\nThree.";
+        let (ctx, mut app) = focused(text);
+        let brace = |c: &str, k| vec![key(k, egui::Modifiers::SHIFT), egui::Event::Text(c.into())];
+        frame(&ctx, &mut app, brace("}", Key::CloseBracket), 0.1);
+        assert_eq!(cursor(&ctx, &app), 19, "past all of the first paragraph");
+        frame(&ctx, &mut app, brace("}", Key::CloseBracket), 0.2);
+        assert_eq!(cursor(&ctx, &app), 32);
+        frame(&ctx, &mut app, brace("{", Key::OpenBracket), 0.3);
+        assert_eq!(cursor(&ctx, &app), 19);
+    }
+
+    #[test]
+    fn the_manuscript_stays_editable_after_a_vi_limit() {
+        let (ctx, mut app) = focused("one");
+        let typed = |app: &mut App, t: &str, time| frame(&ctx, app, vec![egui::Event::Text(t.into())], time);
+        // A macro that doubles itself until the replay limit stops it.
+        typed(&mut app, "qaq", 0.1);
+        typed(&mut app, "qaix", 0.2);
+        frame(&ctx, &mut app, vec![key(Key::Escape, egui::Modifiers::NONE)], 0.3);
+        typed(&mut app, "@a@aq", 0.4);
+        typed(&mut app, "@a", 0.5);
+        frame(&ctx, &mut app, vec![], 0.6);
+        assert!(app.message.starts_with("Stopped"), "{}", app.message);
+        let after = app.book.roots[0].body.clone();
+        assert!(after.len() > "xone".len(), "the macro ran up to the limit");
+        // A paste over the size limit changes nothing.
+        typed(&mut app, "yy100000p", 0.7);
+        frame(&ctx, &mut app, vec![], 0.8);
+        assert!(app.message.starts_with("Not pasted"), "{}", app.message);
+        assert_eq!(app.book.roots[0].body, after);
+        // Typing still reaches the text.
+        typed(&mut app, "ggIok ", 0.9);
+        frame(&ctx, &mut app, vec![key(Key::Escape, egui::Modifiers::NONE)], 1.0);
+        assert!(app.book.roots[0].body.starts_with("ok "), "{}", app.book.roots[0].body);
+        assert!(app.dirty);
+    }
+
+    #[test]
+    fn ctrl_f_pages_down_and_never_reaches_find() {
+        let ctrl = egui::Modifiers { ctrl: true, command: !cfg!(target_os = "macos"), ..Default::default() };
+        let (ctx, mut app) = focused("one\ntwo\nthree");
+        let passed = frame(&ctx, &mut app, vec![key(Key::F, ctrl)], 0.1);
+        assert!(passed.is_empty(), "Find's shortcut never sees Ctrl-f");
+        assert_eq!(cursor(&ctx, &app), 8, "a page is more than this text: the last line");
+        frame(&ctx, &mut app, vec![key(Key::B, ctrl)], 0.2);
+        assert_eq!(cursor(&ctx, &app), 0);
+        assert!(!app.find.open);
+        // In Insert mode Ctrl-f does nothing at all.
+        frame(&ctx, &mut app, vec![egui::Event::Text("i".into())], 0.3);
+        let passed = frame(&ctx, &mut app, vec![key(Key::F, ctrl)], 0.4);
+        assert!(passed.is_empty());
+        assert_eq!(app.book.roots[0].body, "one\ntwo\nthree");
+    }
+
+    #[test]
+    fn esc_leaves_focus_mode_only_when_pressed_twice_quickly() {
+        let (ctx, mut app) = focused("one");
+        app.focus = Some(crate::app::focus::Focus::for_screenshot());
+        let esc = || vec![key(Key::Escape, egui::Modifiers::NONE)];
+        // vi reports each Esc in one frame and the app acts on it in the next.
+        frame(&ctx, &mut app, esc(), 1.0);
+        frame(&ctx, &mut app, vec![], 1.05);
+        assert!(app.focus.is_some(), "one Esc stays");
+        assert!(app.esc_pending(&ctx));
+        frame(&ctx, &mut app, esc(), 3.0);
+        frame(&ctx, &mut app, vec![], 3.05);
+        assert!(app.focus.is_some(), "two slow ones stay");
+        frame(&ctx, &mut app, esc(), 3.3);
+        frame(&ctx, &mut app, vec![], 3.35);
+        assert!(app.focus.is_none(), "two quick ones leave");
+    }
+}

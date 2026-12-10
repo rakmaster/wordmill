@@ -55,9 +55,13 @@ impl App {
     pub(super) fn focus_ui(&mut self, ui: &mut egui::Ui, fmt: Option<FormatCmd>) {
         let ctx = ui.ctx().clone();
         // Esc leaves, unless it's closing a menu, ending a rename or
-        // dismissing the end-of-sprint celebration first.
-        let esc = ctx.input(|i| i.key_pressed(Key::Escape)) && self.sprint_done.is_none();
-        if esc && !egui::Popup::is_any_open(&ctx) || !self.can_focus() {
+        // dismissing the end-of-sprint celebration first. With vi keys on it
+        // takes two, as one Esc too many is easy to type in vi.
+        let esc = ctx.input(|i| i.key_pressed(Key::Escape))
+            && self.sprint_done.is_none()
+            && !egui::Popup::is_any_open(&ctx)
+            && (!self.vi_on || self.esc_twice(&ctx));
+        if esc || !self.can_focus() {
             self.toggle_focus(&ctx);
             return;
         }
@@ -88,15 +92,18 @@ impl App {
             .and_then(|id| self.book.find(id))
             .map(|n| (n.title.trim().to_string(), n.synopsis.trim().to_string()))
             .unwrap_or_default();
-        let column = 552.0;
+        // As wide as the text below it, including the terminal's 80 columns.
+        let column = if self.terminal { editor::terminal_page_width(self.font_size) } else { 552.0 };
+        let page = if self.terminal { crate::theme::terminal_page(ui.visuals()) } else { ui.visuals().extreme_bg_color };
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(fill)).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.add_space(39.0);
             ui.vertical_centered(|ui| {
                 ui.set_max_width(column);
-                egui::Frame::NONE.fill(ui.visuals().extreme_bg_color)
+                let side = editor::PAGE_MARGIN;
+                egui::Frame::NONE.fill(page)
                     .corner_radius(egui::CornerRadius { nw: 3, ne: 3, sw: 0, se: 0 })
-                    .inner_margin(egui::Margin { left: 32, right: 32, top: 30, bottom: 12 })
+                    .inner_margin(egui::Margin { left: side, right: side, top: 30, bottom: 12 })
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         ui.vertical(|ui| {
@@ -119,6 +126,7 @@ impl App {
             ctx.options_mut(|options| options.input_options.surrender_focus_on = surrender);
         }
         self.sprint_corner(ui);
+        self.vi_corner(ui);
         let Some(f) = &self.focus else { return };
         let shown = ctx.input(|i| i.time) - f.since;
         if shown < HINT_SECONDS {
@@ -128,12 +136,32 @@ impl App {
             ui.painter().text(
                 egui::pos2(rect.center().x, rect.top() + 65.0),
                 Align2::CENTER_CENTER,
-                "Esc or ⇧⌘F leaves focus mode",
+                if self.vi_on { "Esc twice or ⇧⌘F leaves focus mode" } else { "Esc or ⇧⌘F leaves focus mode" },
                 FontId::proportional(13.0),
                 color,
             );
             ctx.request_repaint();
         }
+    }
+
+    /// vi's mode and pending keys, faint in the bottom-left corner, as there
+    /// is no status bar in focus mode, or the reminder after one Esc.
+    fn vi_corner(&self, ui: &egui::Ui) {
+        if !self.vi_on {
+            return;
+        }
+        let status = if self.esc_pending(ui.ctx()) { "Esc again to leave".to_string() } else { self.vi.status() };
+        if status.is_empty() {
+            return;
+        }
+        let rect = ui.ctx().content_rect();
+        ui.painter().text(
+            rect.left_bottom() + egui::vec2(20.0, -14.0),
+            egui::Align2::LEFT_BOTTOM,
+            status,
+            egui::FontId::monospace(12.0),
+            ui.visuals().weak_text_color(),
+        );
     }
 }
 
@@ -146,7 +174,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         app.focus = Some(Focus::for_screenshot());
         let frame = |app: &mut App, events| {
             let input = egui::RawInput {

@@ -143,6 +143,8 @@ impl App {
             Ok(()) => {
                 self.path = Some(path);
                 self.dirty = false;
+                // Saving is when spelling and grammar are checked again.
+                self.check_memo = None;
                 let saved = if automatic { "Saved automatically" } else { "Saved" };
                 self.message = format!("{saved}{auto_note}");
                 true

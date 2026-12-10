@@ -15,6 +15,10 @@ impl App {
         self.grammar_on = s.grammar;
         self.grammar_off = s.grammar_off.clone();
         self.grammar.set_off_rules(&self.grammar_off);
+        self.check_on = s.check_on;
+        self.terminal = s.terminal;
+        self.vi_on = s.vi;
+        self.opacity = s.opacity;
         self.format_device = s.format_device;
         self.format_text = s.format_text;
         self.format_thumbs = s.format_thumbnails;
@@ -36,6 +40,10 @@ impl App {
             spellcheck: self.spell_on,
             grammar: self.grammar_on,
             grammar_off: self.grammar_off.clone(),
+            check_on: self.check_on,
+            terminal: self.terminal,
+            vi: self.vi_on,
+            opacity: self.opacity,
             format_device: self.format_device,
             format_text: self.format_text,
             format_thumbnails: self.format_thumbs,
@@ -126,7 +134,7 @@ impl App {
     }
 
     fn grammar_ui(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.grammar_on, "Check grammar as you type");
+        ui.checkbox(&mut self.grammar_on, "Check grammar");
         explain(
             ui,
             "Underlines grammar and punctuation problems in blue. Right-click one to see what's wrong and fix it. \
@@ -167,10 +175,34 @@ impl App {
                     "Double-spaced, with a half-inch first-line indent and a 6.5-inch column, like a printed manuscript.",
                 );
                 ui.checkbox(&mut self.contextual_help, "Show contextual help buttons");
-                ui.checkbox(&mut self.spell_on, "Check spelling as you type");
+                ui.checkbox(&mut self.spell_on, "Check spelling");
                 explain(
                     ui,
                     "Underlines words the dictionary doesn't know. Character and place names are always known.",
+                );
+                ui.horizontal(|ui| {
+                    use crate::settings::CheckOn;
+                    ui.label("Check spelling and grammar");
+                    ui.selectable_value(&mut self.check_on, CheckOn::Save, "When you save");
+                    ui.selectable_value(&mut self.check_on, CheckOn::Typing, "As you type");
+                });
+                explain(
+                    ui,
+                    "When you save, a section is checked as it opens and each time you save. A paragraph you're \
+                     editing shows no underlines until then, so nothing flickers while you type.",
+                );
+                ui.checkbox(&mut self.vi_on, "vi keys");
+                explain(
+                    ui,
+                    "Normal, Insert and Visual modes in the text: motions, operators, text objects, counts, \
+                     registers, marks, macros, . to repeat, / to search, and :w, :q and :s. A paragraph is a \
+                     line; j and k move by the rows you see. Esc in Normal mode leaves focus mode.",
+                );
+                ui.checkbox(&mut self.terminal, "Terminal editor");
+                explain(
+                    ui,
+                    "Writes like a console: one monospace face, 80 columns, single-spaced on a dark page, and \
+                     nothing in the app animates. Replaces manuscript layout while it's on.",
                 );
             }
             Topic::Grammar => self.grammar_ui(ui),
@@ -180,6 +212,20 @@ impl App {
                     egui::widgets::global_theme_preference_buttons(ui);
                 });
                 explain(ui, "System follows your computer's light or dark mode.");
+                let pct = |v: f64| format!("{:.0}%", v * 100.0);
+                ui.add(
+                    egui::Slider::new(&mut self.opacity, crate::settings::MIN_OPACITY..=1.0)
+                        .text("Window opacity")
+                        .custom_formatter(|v, _| pct(v)),
+                );
+                if self.opacity < 1.0 && !self.transparent {
+                    ui.colored_label(ui.visuals().warn_fg_color, "Takes effect when Wordmill next opens.");
+                }
+                explain(
+                    ui,
+                    "Below 100%, your desktop shows through behind the text. Text and controls stay solid. \
+                     On Linux this needs a compositing window manager.",
+                );
             }
             Topic::Manuscripts => self.contact_ui(ui),
             Topic::Export => {

@@ -408,7 +408,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
-        let mut app = App::new(&creation, None);
+        let mut app = App::new(&creation, None, false);
         app.side = super::super::Side::Cards;
         let first = app.book.roots[0].id;
         app.book.roots[0].title = "First chapter".into();
