@@ -200,7 +200,7 @@ Manual save and autosave share the same file writer. It writes to a sibling temp
 | 13 | 0.7.2 | Timeline |
 | 14 | 0.7.3 | Snowflake worksheet |
 | 15 | 0.7.4 through 0.10.3 | Character questionnaires and long-book autosave |
-| 16 | 0.12.0 | Connections and secrets |
+| 16 | 0.11.0 | Connections and secrets |
 
 Tag ranges refer to published versions that share the same format. The
 compatibility suite uses representative data for each format.

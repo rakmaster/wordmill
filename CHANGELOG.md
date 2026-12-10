@@ -12,7 +12,7 @@ below when it changes.
 
 ## [Unreleased]
 
-## [0.12.0] - 2026-12-10
+## [0.11.0] - 2026-12-10
 
 ### Added
 
@@ -564,8 +564,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.12.0...HEAD
-[0.12.0]: https://github.com/rakmaster/wordmill/compare/v0.10.3...v0.12.0
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/rakmaster/wordmill/compare/v0.10.3...v0.11.0
 [0.10.3]: https://github.com/rakmaster/wordmill/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/rakmaster/wordmill/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/rakmaster/wordmill/compare/v0.10.0...v0.10.1
