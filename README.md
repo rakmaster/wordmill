@@ -10,7 +10,7 @@ Grouped by where they live in the app. Each release's details are in [CHANGELOG.
 
 - **Outline** — parts, chapters and scenes in a tree. Drag to rearrange, collapse what you aren't working on, and let chapter numbers follow. Mark sections as Chapter, Part, Front matter or Back matter; only chapters are numbered.
 - **Editor** — one section at a time, with bold, italic, underline, headings and lists. Manuscript layout (double-spaced, first-line indent) is optional, and so is a **terminal editor**: monospace, 80 columns, single-spaced, with no animations.
-- **vi keys** — optional, in Settings → Editor. Normal, Insert and Visual modes with motions, operators, text objects (words, sentences, paragraphs, quotes, brackets), counts, registers, marks, macros, `.`, `/` search and `:w`, `:q`, `:s`. A paragraph is a line, `j`/`k` move by the rows on screen, and `(`/`)` move by sentence. The mode shows in the status bar.
+- **vi keys** — optional, in Settings → Editor. Normal, Insert and Visual modes with motions, operators, text objects (words, sentences, paragraphs, quotes, brackets), counts, registers, marks, macros, `.`, `/` search and `:w`, `:q`, `:s`. A paragraph is a line, `j`/`k` move by the rows on screen, and `(`/`)` move by sentence. `zz`, `zt` and `zb` (or `z.`, `z<CR>`, `z-`) center the cursor's row or put it at the top or bottom of the screen, even at the end of the text. The mode shows in the status bar.
 - **Front matter** — Cover, Title page and Copyright are pinned above every outline and aren't counted as words. The copyright page offers All rights reserved, Creative Commons, Public domain or your own text, and fills in the year, author, ISBN and edition.
 - **Spelling** — checked when you save (or as you type, if you prefer), with an offline dictionary that already knows your character and place names, with right-click suggestions, ignore, add to dictionary, and possessives (`Ragman's`, `Ragmans'`).
 - **Grammar** — offline grammar and punctuation checking with [Harper](https://writewithharper.com), underlined in blue. Right-click for fixes, ignore an issue, or turn a check off. Tuned for fiction: style advice and checks that trip over dialogue are left out, and names are never flagged.
@@ -136,7 +136,7 @@ To release:
 | ⌘, (macOS) | Settings |
 | Shift+Enter / Enter | Previous / next find match |
 
-With **vi keys** on, the text takes vi's keys instead of typing them, except ⌘/Ctrl shortcuts. In Normal mode Ctrl+R is redo, not Find & Replace, and Ctrl+F, Ctrl+B, Ctrl+D and Ctrl+U page down and up, not Find, Bold and Underline (⌘ shortcuts on macOS are unaffected). Ctrl+F never opens Find while vi has the text; search with `/`. In focus mode, press Esc twice quickly to leave.
+With **vi keys** on, the text takes vi's keys instead of typing them, except ⌘/Ctrl shortcuts. In Normal mode Ctrl+R is redo, not Find & Replace, and Ctrl+F, Ctrl+B, Ctrl+D and Ctrl+U page down and up, not Find, Bold and Underline, and Ctrl+E and Ctrl+Y scroll a row at a time (⌘ shortcuts on macOS are unaffected). Ctrl+F never opens Find while vi has the text; search with `/`. In focus mode, press Esc twice quickly to leave.
 
 ## Project layout
 
