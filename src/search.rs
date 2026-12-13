@@ -1,7 +1,7 @@
 use crate::model::{Book, NodeId};
 use std::ops::Range;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Query {
     pub needle: String,
     pub case_sensitive: bool,

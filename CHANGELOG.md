@@ -12,6 +12,15 @@ below when it changes.
 
 ## [Unreleased]
 
+### Added
+
+- **Activity.** Click the message at the right of the status bar to see what Wordmill has been doing: every message with its time, the work still running (audio generation with a Stop button, the ElevenLabs connection, update checks, grammar checking, the next automatic save) and how often the window redraws. A warning dot appears there if Wordmill keeps redrawing while nothing happens.
+
+### Fixed
+
+- **Wordmill no longer keeps the processor busy after you click a card.** Clicking a card or a Plot row, or adding a connection or secret, left the app redrawing continuously until you went back to that section in Text.
+- Less work on every redraw: the status bar counts notes with its word count, a few times a second, instead of on every frame; Find searches the book once per frame instead of twice; chapter cards count their words a few times a second; spelling and grammar underlines no longer rescan the section for each one; and vi keys no longer copy the section's text on every frame.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added

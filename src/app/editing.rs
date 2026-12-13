@@ -230,7 +230,7 @@ impl App {
             // second is plenty for the status bar.
             let now = ui.input(|i| i.time);
             if now - self.word_total.0 > WORD_COUNT_SECS {
-                self.word_total = (now, self.book.total_word_count());
+                self.word_total = (now, self.book.total_word_count(), super::notes::note_count(&self.book));
             } else {
                 ui.ctx().request_repaint_after_secs(WORD_COUNT_SECS as f32);
             }
@@ -273,7 +273,7 @@ impl App {
                     ui.separator();
                     ui.label(format!("{} in section", fmt_thousands(n.word_count())));
                 }
-            self.notes_status(ui);
+            self.notes_status(ui, self.word_total.2);
             let vi = self.vi.status();
             if self.vi_on && !vi.is_empty() {
                 ui.separator();
@@ -286,10 +286,7 @@ impl App {
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "Unsaved".into()),
             );
-            if !self.message.is_empty() {
-                ui.separator();
-                ui.weak(&self.message);
-            }
+            self.activity_status(ui);
         });
     }
 
@@ -491,20 +488,20 @@ impl App {
         let surrender = self.keep_formatting_focus(ui, on_inspector);
 
         egui::CentralPanel::default().show(ui, |ui| {
-            let matches = if self.find.open && !self.find.query.needle.is_empty() {
-                search::find_all(&self.book, &self.find.query)
-            } else {
-                Vec::new()
+            let search = |app: &Self| {
+                if app.find.open && !app.find.query.needle.is_empty() {
+                    search::find_all(&app.book, &app.find.query)
+                } else {
+                    Vec::new()
+                }
             };
+            let mut matches = search(self);
             if self.find.open {
-                self.find_bar(ui, &matches);
+                if self.find_bar(ui, &matches) || !self.find.open {
+                    matches = search(self);
+                }
                 ui.separator();
             }
-            let matches = if self.find.open && !self.find.query.needle.is_empty() {
-                search::find_all(&self.book, &self.find.query)
-            } else {
-                Vec::new()
-            };
             if !matches.is_empty() {
                 self.find.current = self.find.current.min(matches.len() - 1);
             }

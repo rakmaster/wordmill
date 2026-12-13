@@ -83,7 +83,24 @@ struct Group {
     cards: Vec<Card>,
 }
 
-fn collect(book: &crate::model::Book, filter: &Filter) -> Vec<Group> {
+/// Every section's word count, recounted at most every `WORD_COUNT_SECS`:
+/// the cards redraw on every pointer move, and counting a long book that
+/// often is wasted work while nobody types here.
+fn card_words(cache: &mut (f64, HashMap<NodeId, usize>), book: &crate::model::Book, now: f64) {
+    if now - cache.0 > super::WORD_COUNT_SECS {
+        fn walk(nodes: &[Node], out: &mut HashMap<NodeId, usize>) {
+            for n in nodes {
+                out.insert(n.id, n.word_count());
+                walk(&n.children, out);
+            }
+        }
+        cache.1.clear();
+        walk(&book.roots, &mut cache.1);
+        cache.0 = now;
+    }
+}
+
+fn collect(book: &crate::model::Book, filter: &Filter, words: Option<&HashMap<NodeId, usize>>) -> Vec<Group> {
     let nums = book.chapter_numbers();
     let card = |n: &Node| Card {
         id: n.id,
@@ -94,7 +111,7 @@ fn collect(book: &crate::model::Book, filter: &Filter) -> Vec<Group> {
         pov: n.pov,
         labels: n.labels.clone(),
         plot: book.plotlines.iter().map(|p| p.id).filter(|p| n.plot.contains_key(p)).collect(),
-        words: n.word_count(),
+        words: words.and_then(|w| w.get(&n.id).copied()).unwrap_or_else(|| n.word_count()),
         chapter: n.kind() == NodeKind::Chapter,
         dim: !filter.matches(n),
     };
@@ -139,6 +156,7 @@ impl App {
     pub(super) fn cards_tab(&mut self, ui: &mut egui::Ui) {
         // Read the drag before the outline runs: it ends drags on release.
         let dragged: Option<NodeId> = egui::DragAndDrop::payload::<NodeId>(ui.ctx()).map(|p| *p);
+        card_words(&mut self.card_words, &self.book, ui.input(|i| i.time));
         let mut acts = Vec::new();
         self.story_sidebar(ui, "Outline", |app, ui| acts = app.outline_ui(ui, false));
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(ui.visuals().panel_fill).inner_margin(22.0)).show(ui, |ui| {
@@ -186,7 +204,7 @@ impl App {
 
     fn cards_ui(&self, ui: &mut egui::Ui, dragged: Option<NodeId>, acts: &mut Vec<OutlineAction>) {
         let released = ui.input(|i| i.pointer.any_released());
-        let groups = collect(&self.book, &self.outline_filter);
+        let groups = collect(&self.book, &self.outline_filter, Some(&self.card_words.1));
         if groups.is_empty() {
             ui.weak("Add a section in the outline and it appears here as a card.");
             return;
@@ -472,7 +490,7 @@ mod tests {
         b.set_kind(p2, NodeKind::Part);
         let c3 = b.add_child(Some(p2), "Three").unwrap();
         b.find_mut(c2).unwrap().status = Some(crate::model::Status::Done);
-        let groups = collect(&b, &Filter::Status(Some(crate::model::Status::Done)));
+        let groups = collect(&b, &Filter::Status(Some(crate::model::Status::Done)), None);
         let shape: Vec<(Option<NodeId>, Vec<NodeId>)> =
             groups.iter().map(|g| (g.part.as_ref().map(|p| p.0), g.cards.iter().map(|c| c.id).collect())).collect();
         assert_eq!(shape, vec![(None, vec![pro]), (Some(p1), vec![c1, s1, c2]), (Some(p2), vec![c3])]);

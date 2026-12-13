@@ -29,6 +29,11 @@ impl Timer {
         if now >= at { Ok(true) } else { Err(at - now) }
     }
 
+    /// When the next automatic save is due, while the book has changes.
+    pub fn due_at(&self) -> Option<f64> {
+        self.changed_at.map(|t| (t + DELAY_SECS).max(self.retry_at))
+    }
+
     pub fn failed(&mut self, now: f64) {
         self.retry_at = now + RETRY_SECS;
     }

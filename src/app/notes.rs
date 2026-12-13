@@ -32,6 +32,16 @@ pub(super) fn book_notes(book: &Book) -> Vec<NoteRef> {
     out
 }
 
+/// How many notes the book has, without collecting them. The status bar
+/// shows this on its word-count timer; the list itself is only built while
+/// its popup is open.
+pub(super) fn note_count(book: &Book) -> usize {
+    fn walk(nodes: &[crate::model::Node]) -> usize {
+        nodes.iter().map(|n| format::notes(&n.body).len() + walk(&n.children)).sum()
+    }
+    walk(&book.roots)
+}
+
 /// Cut `s` to about `max` characters on a word boundary.
 fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
@@ -45,13 +55,12 @@ fn clip(s: &str, max: usize) -> String {
 impl App {
     /// "N notes" in the status bar, when there are any, with the list in a
     /// popup above it.
-    pub(super) fn notes_status(&mut self, ui: &mut egui::Ui) {
-        let notes = book_notes(&self.book);
-        if notes.is_empty() {
+    pub(super) fn notes_status(&mut self, ui: &mut egui::Ui, count: usize) {
+        if count == 0 {
             return;
         }
         ui.separator();
-        let label = if notes.len() == 1 { "1 note".to_string() } else { format!("{} notes", notes.len()) };
+        let label = if count == 1 { "1 note".to_string() } else { format!("{count} notes") };
         let resp = ui
             .add(egui::Label::new(label).sense(egui::Sense::click()))
             .on_hover_text("Your notes in the text, [[like this]]. They never print or export. Click to list them.");
@@ -64,6 +73,7 @@ impl App {
                 ui.label(egui::RichText::new("Notes").strong());
                 ui.weak("Click one to go to it.");
                 ui.add_space(4.0);
+                let notes = book_notes(&self.book);
                 let numbers: std::collections::HashMap<NodeId, String> =
                     self.book.flatten().into_iter().map(|(i, _, n)| (i, n)).collect();
                 egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
