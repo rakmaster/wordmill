@@ -20,7 +20,10 @@ impl App {
     }
 
     pub(super) fn undo_outline(&mut self) {
-        if let Some(b) = self.undo.pop() {
+        if let Some(mut b) = self.undo.pop() {
+            // Never hand out an id again: text history and widget state are
+            // keyed by it, and would carry over to the new section.
+            b.keep_ids_after(&self.book);
             self.book = b;
             self.format_selection = None;
             if self.selected.is_some_and(|s| self.book.find(s).is_none()) {

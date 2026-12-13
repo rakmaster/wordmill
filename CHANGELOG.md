@@ -12,6 +12,11 @@ below when it changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Undo could bring back text from another book.** After opening a different book, Ctrl+Z (or `u` with vi keys) in a section could replace its text with text from the book open before, because sections in different books share numbers. Opening a book now starts every text box with no undo history.
+- **A new section could undo into a deleted one's text.** After undoing an added section, the next new section reused its number and Ctrl+Z in it brought back the undone section's text. Section numbers are no longer reused.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added

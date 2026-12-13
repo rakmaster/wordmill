@@ -230,6 +230,63 @@ mod tests {
         assert_eq!(app.book.roots[0].body, "one\ntwo\nthree");
     }
 
+    /// Undo in a newly opened book never brings back text from the book
+    /// before it, though section ids start at 1 in every book.
+    #[test]
+    fn undo_never_reaches_into_the_previous_book() {
+        let cmd = egui::Modifiers::COMMAND;
+        let typed = |s: &str| vec![egui::Event::Text(s.into())];
+        for (vi, undo) in [(true, "u"), (true, "ctrl-z"), (false, "ctrl-z")] {
+            let (ctx, mut app) = focused("alpha one");
+            frame(&ctx, &mut app, typed("dw"), 0.1);
+            frame(&ctx, &mut app, vec![], 1.5);
+            assert_eq!(app.book.roots[0].body, "one");
+            let mut other = crate::model::Book::default();
+            other.add_child(None, "Opening");
+            other.roots[0].body = "beta two".into();
+            assert_eq!(other.roots[0].id, app.book.roots[0].id, "the clash this guards against");
+            app.load_book(other, None);
+            app.vi_on = vi;
+            let id = app.book.roots[0].id;
+            frame(&ctx, &mut app, vec![], 2.0);
+            ctx.memory_mut(|m| m.request_focus(editor::body_id(id)));
+            frame(&ctx, &mut app, vec![], 2.1);
+            let keys = if undo == "u" { typed("u") } else { vec![key(Key::Z, cmd)] };
+            frame(&ctx, &mut app, keys, 2.2);
+            frame(&ctx, &mut app, vec![], 2.3);
+            assert_eq!(app.book.roots[0].body, "beta two", "vi {vi}, {undo}");
+        }
+    }
+
+    /// A section added after undoing an add gets a new id, so it doesn't
+    /// inherit the undone section's text history.
+    #[test]
+    fn a_new_section_after_undoing_an_add_starts_with_no_history() {
+        let cmd = egui::Modifiers::COMMAND;
+        let (ctx, mut app) = focused("first");
+        app.vi_on = false;
+        app.snapshot();
+        let undone = app.book.add_child(None, "New").unwrap();
+        app.selected = Some(undone);
+        frame(&ctx, &mut app, vec![], 1.0);
+        ctx.memory_mut(|m| m.request_focus(editor::body_id(undone)));
+        frame(&ctx, &mut app, vec![], 1.1);
+        frame(&ctx, &mut app, vec![egui::Event::Text("secret draft".into())], 1.2);
+        frame(&ctx, &mut app, vec![], 3.0);
+        assert_eq!(app.book.find(undone).unwrap().body, "secret draft");
+        app.undo_outline();
+        assert!(app.book.find(undone).is_none());
+        let added = app.book.add_child(None, "New").unwrap();
+        assert_ne!(added, undone, "ids aren't reused");
+        app.selected = Some(added);
+        frame(&ctx, &mut app, vec![], 4.0);
+        ctx.memory_mut(|m| m.request_focus(editor::body_id(added)));
+        frame(&ctx, &mut app, vec![], 4.1);
+        frame(&ctx, &mut app, vec![key(Key::Z, cmd)], 4.2);
+        frame(&ctx, &mut app, vec![], 4.3);
+        assert_eq!(app.book.find(added).unwrap().body, "");
+    }
+
     #[test]
     fn esc_leaves_focus_mode_only_when_pressed_twice_quickly() {
         let (ctx, mut app) = focused("one");

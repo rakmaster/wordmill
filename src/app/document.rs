@@ -41,6 +41,15 @@ impl App {
         self.dirty = false;
         self.autosave.reset();
         self.undo.clear();
+        // Ids start at 1 in every book: nothing remembered for this book's
+        // section 1 may come from the last book's.
+        crate::editor::forget_text_history(&self.ctx);
+        self.vi.reset();
+        self.vi_node = None;
+        self.vi_layout = None;
+        self.vi_shown = None;
+        self.vi_keys.clear();
+        self.vi_effects.clear();
         self.last_focus = None;
         self.fmt_focus = None;
         self.launcher = false;

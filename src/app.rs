@@ -362,6 +362,8 @@ pub struct App {
     vi_shown: Option<((usize, usize), crate::vi::Cur)>,
     /// The section vi is in; another one starts afresh.
     vi_node: Option<NodeId>,
+    /// For clearing widget state when another book opens.
+    ctx: egui::Context,
     /// When Esc was last pressed in focus mode with vi keys on; a second
     /// press soon after leaves.
     vi_esc_at: f64,
@@ -601,6 +603,7 @@ impl App {
             audio_scroll: false,
             audio_edit: None,
             eleven: elevenlabs::Client::new(cc.egui_ctx.clone()),
+            ctx: cc.egui_ctx.clone(),
             player: elevenlabs::Player::default(),
             api_key,
             key_source,
