@@ -12,7 +12,8 @@ impl App {
     /// With vi keys on and the text focused, take the keys vi handles before
     /// egui sees them. In Insert mode that's typing, Enter, Backspace and
     /// Esc; elsewhere it's every key but shortcuts, so letters are commands,
-    /// and Ctrl-f, b, d and u page instead of finding or formatting. Ctrl-f
+    /// Ctrl-f, b, d and u page instead of finding or formatting, and Ctrl-e
+    /// and y scroll instead of reaching the app's shortcuts. Ctrl-f
     /// never opens Find while vi has the text: vi searches with `/`.
     pub(super) fn vi_capture(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         use crate::vi::ViKey;
@@ -47,6 +48,8 @@ impl App {
                     Key::B if ctrl && !insert => Some(ViKey::Ctrl('b')),
                     Key::D if ctrl && !insert => Some(ViKey::Ctrl('d')),
                     Key::U if ctrl && !insert => Some(ViKey::Ctrl('u')),
+                    Key::E if ctrl && !insert => Some(ViKey::Ctrl('e')),
+                    Key::Y if ctrl && !insert => Some(ViKey::Ctrl('y')),
                     Key::ArrowLeft if !insert && plain => Some(ViKey::Left),
                     Key::ArrowRight if !insert && plain => Some(ViKey::Right),
                     Key::ArrowUp if !insert && plain => Some(ViKey::Up),
@@ -86,6 +89,8 @@ impl App {
                 }
                 crate::vi::Effect::Copy(text) => ctx.copy_text(text),
                 crate::vi::Effect::Message(m) => self.message = m,
+                // The editor scrolls as soon as vi asks.
+                crate::vi::Effect::View(_) => {}
             }
         }
     }
@@ -230,6 +235,116 @@ mod tests {
         assert_eq!(app.book.roots[0].body, "one\ntwo\nthree");
     }
 
+    /// Undo in a newly opened book never brings back text from the book
+    /// before it, though section ids start at 1 in every book.
+    #[test]
+    fn undo_never_reaches_into_the_previous_book() {
+        let cmd = egui::Modifiers::COMMAND;
+        let typed = |s: &str| vec![egui::Event::Text(s.into())];
+        for (vi, undo) in [(true, "u"), (true, "ctrl-z"), (false, "ctrl-z")] {
+            let (ctx, mut app) = focused("alpha one");
+            frame(&ctx, &mut app, typed("dw"), 0.1);
+            frame(&ctx, &mut app, vec![], 1.5);
+            assert_eq!(app.book.roots[0].body, "one");
+            let mut other = crate::model::Book::default();
+            other.add_child(None, "Opening");
+            other.roots[0].body = "beta two".into();
+            assert_eq!(other.roots[0].id, app.book.roots[0].id, "the clash this guards against");
+            app.load_book(other, None);
+            app.vi_on = vi;
+            let id = app.book.roots[0].id;
+            frame(&ctx, &mut app, vec![], 2.0);
+            ctx.memory_mut(|m| m.request_focus(editor::body_id(id)));
+            frame(&ctx, &mut app, vec![], 2.1);
+            let keys = if undo == "u" { typed("u") } else { vec![key(Key::Z, cmd)] };
+            frame(&ctx, &mut app, keys, 2.2);
+            frame(&ctx, &mut app, vec![], 2.3);
+            assert_eq!(app.book.roots[0].body, "beta two", "vi {vi}, {undo}");
+        }
+    }
+
+    /// A section added after undoing an add gets a new id, so it doesn't
+    /// inherit the undone section's text history.
+    #[test]
+    fn a_new_section_after_undoing_an_add_starts_with_no_history() {
+        let cmd = egui::Modifiers::COMMAND;
+        let (ctx, mut app) = focused("first");
+        app.vi_on = false;
+        app.snapshot();
+        let undone = app.book.add_child(None, "New").unwrap();
+        app.selected = Some(undone);
+        frame(&ctx, &mut app, vec![], 1.0);
+        ctx.memory_mut(|m| m.request_focus(editor::body_id(undone)));
+        frame(&ctx, &mut app, vec![], 1.1);
+        frame(&ctx, &mut app, vec![egui::Event::Text("secret draft".into())], 1.2);
+        frame(&ctx, &mut app, vec![], 3.0);
+        assert_eq!(app.book.find(undone).unwrap().body, "secret draft");
+        app.undo_outline();
+        assert!(app.book.find(undone).is_none());
+        let added = app.book.add_child(None, "New").unwrap();
+        assert_ne!(added, undone, "ids aren't reused");
+        app.selected = Some(added);
+        frame(&ctx, &mut app, vec![], 4.0);
+        ctx.memory_mut(|m| m.request_focus(editor::body_id(added)));
+        frame(&ctx, &mut app, vec![], 4.1);
+        frame(&ctx, &mut app, vec![key(Key::Z, cmd)], 4.2);
+        frame(&ctx, &mut app, vec![], 4.3);
+        assert_eq!(app.book.find(added).unwrap().body, "");
+    }
+
+    #[test]
+    fn z_places_the_cursor_row_and_ctrl_e_keeps_the_cursor_on_screen() {
+        let ctrl = egui::Modifiers { ctrl: true, command: !cfg!(target_os = "macos"), ..Default::default() };
+        let text = (1..=200).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        let start_of = |n: usize| text.match_indices('\n').nth(n - 2).unwrap().0 + 1;
+        let (ctx, mut app) = focused(&text);
+        let mut t = 0.0;
+        let mut keys = |app: &mut App, events: Vec<egui::Event>| {
+            t += 0.1;
+            let passed = frame(&ctx, app, events, t);
+            // The cursor is brought on screen in the frame after a scroll.
+            frame(&ctx, app, vec![], t + 0.05);
+            passed
+        };
+        let typed = |s: &str| vec![egui::Event::Text(s.into())];
+        // `zt` puts paragraph 100 at the top, so scrolling a row pushes the
+        // cursor down to the next one.
+        keys(&mut app, typed("100zt"));
+        assert_eq!(cursor(&ctx, &app), start_of(100));
+        let passed = keys(&mut app, vec![key(Key::E, ctrl)]);
+        assert!(passed.is_empty(), "Ctrl-e never reaches the app");
+        assert_eq!(cursor(&ctx, &app), start_of(101));
+        // Centred, a row either way leaves it where it is.
+        keys(&mut app, typed("zz"));
+        keys(&mut app, vec![key(Key::E, ctrl)]);
+        keys(&mut app, vec![key(Key::Y, ctrl)]);
+        assert_eq!(cursor(&ctx, &app), start_of(101));
+        // `zb` puts it at the bottom, so Ctrl-y pulls it up a row.
+        keys(&mut app, typed("zb"));
+        keys(&mut app, vec![key(Key::Y, ctrl)]);
+        assert_eq!(cursor(&ctx, &app), start_of(100));
+        // The page runs on past the end, so `zt` lifts the last paragraph
+        // to the top, nearly a screen further down than `zb` leaves it.
+        let offset = |app: &mut App| {
+            frame(&ctx, app, vec![], 9.0);
+            ctx.data(|d| d.get_temp::<f32>(editor::vi_scroll_id().with("offset"))).unwrap()
+        };
+        keys(&mut app, typed("Gzb"));
+        let bottom = offset(&mut app);
+        keys(&mut app, typed("zt"));
+        let top = offset(&mut app);
+        assert!(top - bottom > 500.0, "zt at the end scrolls on: {bottom} then {top}");
+        // Scrolling up a few rows leaves the cursor on it.
+        keys(&mut app, typed("5"));
+        keys(&mut app, vec![key(Key::Y, ctrl)]);
+        assert_eq!(cursor(&ctx, &app), start_of(200));
+        // `z.` centres it, halfway between.
+        keys(&mut app, typed("z."));
+        let middle = offset(&mut app);
+        assert!((middle - (top + bottom) / 2.0).abs() < 50.0, "{bottom} {middle} {top}");
+        assert_eq!(app.book.roots[0].body, text, "nothing typed");
+    }
+
     #[test]
     fn esc_leaves_focus_mode_only_when_pressed_twice_quickly() {
         let (ctx, mut app) = focused("one");
@@ -248,3 +363,4 @@ mod tests {
         assert!(app.focus.is_none(), "two quick ones leave");
     }
 }
+

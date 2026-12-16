@@ -88,7 +88,14 @@ impl App {
         let mut new_selected = None;
         let serif_bold = FontFamily::Name(editor::SERIF_BOLD.into());
 
-        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        // vi's `z`, Ctrl-e and Ctrl-y, from last frame's offset.
+        let scroll_by = editor::vi_scroll_id();
+        let mut area = egui::ScrollArea::vertical().auto_shrink(false);
+        if let Some(dy) = ui.data_mut(|d| d.remove_temp::<f32>(scroll_by)) {
+            let was = ui.data(|d| d.get_temp::<f32>(scroll_by.with("offset"))).unwrap_or(0.0);
+            area = area.vertical_scroll_offset((was + dy).max(0.0));
+        }
+        let scrolled = area.show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(if focus { 0.0 } else { 12.0 });
                 // The terminal page widens to its 80 columns.
@@ -188,6 +195,12 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(editor::PAGE_MARGIN, if focus { 10 } else { 24 }))
                         .show(ui, |ui| {
                             *dirty |= editor::body_editor(ui, node, &mut env, rows, fmt_focus);
+                            // In vi the page runs on for a screen past the
+                            // end, so `zt`, `z.` and Ctrl-e can bring the
+                            // last paragraphs up to the top or middle.
+                            if env.vi.is_some() {
+                                ui.add_space(ui.clip_rect().height());
+                            }
                         });
                     if !before && env.last_focus.is_some_and(|f| f == id) {
                         new_selected = Some(id);
@@ -195,6 +208,7 @@ impl App {
                 }
             });
         });
+        ui.data_mut(|d| d.insert_temp(scroll_by.with("offset"), scrolled.state.clamped_offset().y));
         if !spell_actions.is_empty() {
             *check_memo = None;
         }
@@ -230,7 +244,7 @@ impl App {
             // second is plenty for the status bar.
             let now = ui.input(|i| i.time);
             if now - self.word_total.0 > WORD_COUNT_SECS {
-                self.word_total = (now, self.book.total_word_count());
+                self.word_total = (now, self.book.total_word_count(), super::notes::note_count(&self.book));
             } else {
                 ui.ctx().request_repaint_after_secs(WORD_COUNT_SECS as f32);
             }
@@ -273,7 +287,7 @@ impl App {
                     ui.separator();
                     ui.label(format!("{} in section", fmt_thousands(n.word_count())));
                 }
-            self.notes_status(ui);
+            self.notes_status(ui, self.word_total.2);
             let vi = self.vi.status();
             if self.vi_on && !vi.is_empty() {
                 ui.separator();
@@ -286,10 +300,7 @@ impl App {
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "Unsaved".into()),
             );
-            if !self.message.is_empty() {
-                ui.separator();
-                ui.weak(&self.message);
-            }
+            self.activity_status(ui);
         });
     }
 
@@ -491,20 +502,20 @@ impl App {
         let surrender = self.keep_formatting_focus(ui, on_inspector);
 
         egui::CentralPanel::default().show(ui, |ui| {
-            let matches = if self.find.open && !self.find.query.needle.is_empty() {
-                search::find_all(&self.book, &self.find.query)
-            } else {
-                Vec::new()
+            let search = |app: &Self| {
+                if app.find.open && !app.find.query.needle.is_empty() {
+                    search::find_all(&app.book, &app.find.query)
+                } else {
+                    Vec::new()
+                }
             };
+            let mut matches = search(self);
             if self.find.open {
-                self.find_bar(ui, &matches);
+                if self.find_bar(ui, &matches) || !self.find.open {
+                    matches = search(self);
+                }
                 ui.separator();
             }
-            let matches = if self.find.open && !self.find.query.needle.is_empty() {
-                search::find_all(&self.book, &self.find.query)
-            } else {
-                Vec::new()
-            };
             if !matches.is_empty() {
                 self.find.current = self.find.current.min(matches.len() - 1);
             }

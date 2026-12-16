@@ -15,6 +15,8 @@ impl App {
         self.spell = SpellChecker::new(&book.custom_words);
         self.spell_terms.clear();
         self.mention_cache = None;
+        self.word_total.0 = f64::NEG_INFINITY;
+        self.card_words.0 = f64::NEG_INFINITY;
         self.selected_char = book.characters.first().map(|c| c.id);
         self.selected_world = book.world.first().map(|e| e.id);
         self.selected = book.roots.first().map(|n| n.id);
@@ -41,6 +43,15 @@ impl App {
         self.dirty = false;
         self.autosave.reset();
         self.undo.clear();
+        // Ids start at 1 in every book: nothing remembered for this book's
+        // section 1 may come from the last book's.
+        crate::editor::forget_text_history(&self.ctx);
+        self.vi.reset();
+        self.vi_node = None;
+        self.vi_layout = None;
+        self.vi_shown = None;
+        self.vi_keys.clear();
+        self.vi_effects.clear();
         self.last_focus = None;
         self.fmt_focus = None;
         self.launcher = false;

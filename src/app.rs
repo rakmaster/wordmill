@@ -260,6 +260,7 @@ struct FindState {
     status: String,
 }
 
+mod activity;
 mod focus;
 mod goals;
 mod sprint;
@@ -362,6 +363,8 @@ pub struct App {
     vi_shown: Option<((usize, usize), crate::vi::Cur)>,
     /// The section vi is in; another one starts afresh.
     vi_node: Option<NodeId>,
+    /// For clearing widget state when another book opens.
+    ctx: egui::Context,
     /// When Esc was last pressed in focus mode with vi keys on; a second
     /// press soon after leaves.
     vi_esc_at: f64,
@@ -373,7 +376,10 @@ pub struct App {
     /// The appearance last installed: (opacity, terminal).
     look_applied: (f32, bool),
     /// The book's word count and when it was counted, for the status bar.
-    word_total: (f64, usize),
+    /// When the status bar last counted, the book's words and its notes.
+    word_total: (f64, usize, usize),
+    /// Word counts on the chapter cards, and when they were taken.
+    card_words: (f64, HashMap<NodeId, usize>),
     spell_open: bool,
     /// The Story checks window.
     checks_open: bool,
@@ -386,6 +392,8 @@ pub struct App {
     import_mode: ImportMode,
     settings_open: bool,
     update_check: updates::Check,
+    /// Messages, running work and redraw counts, for the status bar.
+    activity: activity::Activity,
     /// Contact details for the title page of Word and ODT manuscripts.
     contact: crate::contact::Contact,
     pdf_open: bool,
@@ -444,6 +452,10 @@ pub struct App {
     undo: Vec<Book>,
     scroll_request: Option<NodeId>,
     goto: Option<(NodeId, usize)>,
+    /// The scroll/goto request the app last repainted for, and how many
+    /// frames it has repainted for it. A request only the Text view can use
+    /// waits for the next input elsewhere instead of redrawing forever.
+    nav_wait: (Option<NodeId>, Option<(NodeId, usize)>, u8),
     last_focus: Option<NodeId>,
     /// Text edit that receives toolbar/native-menu formatting commands.
     fmt_focus: Option<egui::Id>,
@@ -584,7 +596,8 @@ impl App {
             opacity: 1.0,
             transparent,
             look_applied: (1.0, false),
-            word_total: (f64::NEG_INFINITY, 0),
+            word_total: (f64::NEG_INFINITY, 0, 0),
+            card_words: (f64::NEG_INFINITY, HashMap::new()),
             spell_open: false,
             checks_open: false,
             checks_cache: None,
@@ -595,12 +608,14 @@ impl App {
             import_mode: ImportMode::Combined,
             settings_open: false,
             update_check: updates::Check::default(),
+            activity: activity::Activity::default(),
             audio_cache: None,
             audio_flag: None,
             audio_focus: None,
             audio_scroll: false,
             audio_edit: None,
             eleven: elevenlabs::Client::new(cc.egui_ctx.clone()),
+            ctx: cc.egui_ctx.clone(),
             player: elevenlabs::Player::default(),
             api_key,
             key_source,
@@ -633,6 +648,7 @@ impl App {
             undo: Vec::new(),
             scroll_request: None,
             goto: None,
+            nav_wait: (None, None, 0),
             last_focus: None,
             fmt_focus: None,
             focus: None,
@@ -714,9 +730,27 @@ impl App {
             self.pdf_window(ctx);
         }
         self.confirm_window(ctx);
-        if self.goto.is_some() || self.scroll_request.is_some() {
+        self.repaint_for_navigation(ctx);
+    }
+}
+
+impl App {
+    /// Frames to repaint for one scroll or goto request. The editor uses a
+    /// request on the frame after it is made; one shown in another view
+    /// waits until the user opens the Text view.
+    const NAV_REPAINTS: u8 = 3;
+
+    fn repaint_for_navigation(&mut self, ctx: &egui::Context) {
+        let (scroll, goto, count) = self.nav_wait;
+        if self.scroll_request.is_none() && self.goto.is_none() {
+            self.nav_wait = (None, None, 0);
+            return;
+        }
+        let count = if (scroll, goto) == (self.scroll_request, self.goto) { count } else { 0 };
+        if count < Self::NAV_REPAINTS {
             ctx.request_repaint();
         }
+        self.nav_wait = (self.scroll_request, self.goto, count.saturating_add(1));
     }
 }
 
@@ -766,6 +800,7 @@ impl eframe::App for App {
             crate::theme::apply(&ctx, look.0, look.1);
             self.look_applied = look;
         }
+        self.activity_frame(&ctx);
         self.drive_shots(&ctx);
         self.vi_effects(&ctx);
         self.save_settings_if_changed(&ctx);
@@ -1263,6 +1298,32 @@ mod tests {
         assert!(!app.save_automatically());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_scroll_request_off_the_text_view_stops_repainting() {
+        let context = eframe::CreationContext::_new_kittest(egui::Context::default());
+        let mut app = App::new(&context, None, false);
+        let chapter = app.book.roots[0].id;
+        app.side = Side::Cards;
+        // Clicking a card asks the editor to scroll there, but the editor
+        // isn't drawn in Cards, so nothing takes the request.
+        app.apply(OutlineAction::Select(chapter));
+        let frame = |app: &mut App| {
+            let mut output = context.egui_ctx.run_ui(egui::RawInput::default(), |ui| app.repaint_for_navigation(ui.ctx()));
+            output.textures_delta.clear();
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        let delays: Vec<_> = (0..10).map(|_| frame(&mut app)).collect();
+        assert!(app.scroll_request.is_some(), "the request waits for the Text view");
+        // egui repaints a new context's first frame once more on its own.
+        assert!(
+            delays[App::NAV_REPAINTS as usize + 1..].iter().all(|d| !d.is_zero()),
+            "repainted every frame for a request nobody takes: {delays:?}"
+        );
+        // A new request repaints again.
+        app.goto = Some((chapter, 0));
+        assert!(frame(&mut app).is_zero());
     }
 
     #[test]

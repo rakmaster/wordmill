@@ -197,10 +197,14 @@ impl App {
         for ev in self.eleven.poll() {
             match ev {
                 Event::Voices(Ok(v)) => {
+                    self.activity.note(format!("ElevenLabs connected \u{b7} {} voices", v.len()));
                     self.connection = Connection::Connected(v.len());
                     self.voices = v;
                 }
-                Event::Voices(Err(e)) => self.connection = Connection::Failed(e),
+                Event::Voices(Err(e)) => {
+                    self.activity.note(format!("ElevenLabs connection failed: {e}"));
+                    self.connection = Connection::Failed(e);
+                }
                 Event::Progress { section, done, total } => {
                     if let Some(job) = self.gen_active.as_mut().filter(|j| j.section == section) {
                         job.done = done;
@@ -751,6 +755,7 @@ impl App {
                 file: file.clone(),
                 fingerprint: audio::fingerprint(&reqs),
             });
+            self.activity.note(format!("Generating audio for \u{201C}{}\u{201D}", sec.title));
             self.eleven.generate(self.api_key.trim().to_string(), id, reqs, dir.join(file), cancel);
             return;
         }

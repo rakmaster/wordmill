@@ -81,6 +81,18 @@ pub struct ViEnv<'a> {
     pub shown: &'a mut Option<((usize, usize), Cur)>,
 }
 
+/// Forget every text box's undo history and caret, and the formatting
+/// snapshots kept beside them. Widget ids come from section and entry ids,
+/// which start at 1 in every book, so after opening another book they would
+/// otherwise undo into the text of the book before.
+pub fn forget_text_history(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove_by_type::<TextEditState>();
+        d.remove_by_type::<projection::UndoSnapshots>();
+        d.remove_by_type::<PendingInline>();
+    });
+}
+
 /// The egui ID of a section's body editor.
 pub fn body_id(node: NodeId) -> Id {
     Id::unique(("body", node))
@@ -113,6 +125,61 @@ impl vi::Rows for GalleyRows<'_> {
         }
         Some(c.index.0)
     }
+}
+
+/// How far vi's `z`, Ctrl-e and Ctrl-y scroll the page, in points: the
+/// editor sets it and the page's scroll area takes it next frame. Scrolling
+/// this way is exact and at once, where `scroll_to_rect` lags a frame and
+/// can lose a key repeated before it lands.
+pub fn vi_scroll_id() -> Id {
+    Id::unique("vi_scroll_by")
+}
+
+/// Show vi's cursor, or its Visual selection, as the text edit's selection,
+/// and remember it so the next frame knows vi's cursor is still right.
+fn show_vi_cursor(ctx: &egui::Context, id: Id, mut state: TextEditState, v: &mut ViEnv, text: &str, cur: Cur) {
+    let range = match v.vi.selection(text, cur.at) {
+        Some((lo, hi)) if cur.at < cur.anchor => CCursorRange::two(CCursor::new(hi), CCursor::new(lo)),
+        Some((lo, hi)) => CCursorRange::two(CCursor::new(lo), CCursor::new(hi)),
+        None => CCursorRange::one(CCursor::new(cur.at)),
+    };
+    *v.shown = Some(((range.primary.index.0, range.secondary.index.0), cur));
+    state.cursor.set_char_range(Some(range));
+    state.store(ctx, id);
+}
+
+/// After Ctrl-e or Ctrl-y: where the cursor at `at` goes to stay inside
+/// `clip`, on the nearest row fully on screen and near the same column.
+/// `None` when it's already on screen. `pos` is where the galley is drawn.
+fn onto_screen(g: &egui::Galley, pos: egui::Vec2, at: usize, clip: egui::Rect) -> Option<usize> {
+    let rect = |c: CCursor| g.pos_from_cursor(c).translate(pos);
+    let now = rect(CCursor::new(at));
+    let x = now.left() - pos.x;
+    // Half a point of slack for rows that end exactly at the edge.
+    let (above, below) = (clip.top() - 0.5, clip.bottom() + 0.5);
+    let mut c;
+    if now.top() < above {
+        c = g.cursor_from_pos(egui::vec2(x, clip.top() - pos.y));
+        while rect(c).top() < above {
+            let (next, _) = g.cursor_down_one_row(&c, Some(x));
+            if next == c {
+                break;
+            }
+            c = next;
+        }
+    } else if now.bottom() > below {
+        c = g.cursor_from_pos(egui::vec2(x, clip.bottom() - pos.y));
+        while rect(c).bottom() > below {
+            let (next, _) = g.cursor_up_one_row(&c, Some(x));
+            if next == c {
+                break;
+            }
+            c = next;
+        }
+    } else {
+        return None;
+    }
+    Some(c.index.0)
 }
 
 /// vi's cursor, from egui's selection: the one vi showed if nothing has
@@ -459,17 +526,16 @@ impl Checked {
     }
 }
 
-/// Char ranges to underline and their colours. Spelling wins where a word
+/// Byte ranges to underline and their colours. Spelling wins where a word
 /// has both, and overlapping grammar issues keep the first.
-fn marks(text: &str, flags: &[Flag]) -> Vec<(Range<usize>, Color32)> {
-    let chars = |r: Range<usize>| byte_to_char(text, r.start)..byte_to_char(text, r.end);
+fn marks(flags: &[Flag]) -> Vec<(Range<usize>, Color32)> {
     let mut out: Vec<(Range<usize>, Color32)> = Vec::new();
     for f in flags {
         let color = match f {
             Flag::Spelling(_) => SPELLING_RED,
             Flag::Grammar(_) => GRAMMAR_BLUE,
         };
-        let r = chars(f.range().clone());
+        let r = f.range().clone();
         if !out.iter().any(|(o, _)| o.start < r.end && r.start < o.end) {
             out.push((r, color));
         }
@@ -909,11 +975,14 @@ pub fn body_editor(
 
     // vi keys caught this frame, before the text edit sees the text.
     let mut vi_moved = false;
+    // Where `z` asked for the cursor's row, and the rows Ctrl-e/y scroll.
+    let mut vi_place = None;
+    let mut vi_scroll = 0isize;
     if let Some(v) = env.vi.as_mut()
         && focused
         && !v.keys.is_empty()
     {
-        let mut state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+        let state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
         let mut cur = vi_cursor(state.cursor.char_range(), v.shown);
         // vi works on the text as it's shown, without inline markup, the
         // same text and positions as the text edit. The buffer carries its
@@ -932,7 +1001,17 @@ pub fn body_editor(
             if !effects.is_empty() {
                 ui.ctx().request_repaint();
             }
-            v.effects.extend(effects);
+            for e in effects {
+                match e {
+                    vi::Effect::View(vi::View::Scroll(n)) => vi_scroll = vi_scroll.saturating_add(n),
+                    vi::Effect::View(place) => {
+                        // Rows scrolled before `z` don't matter after it.
+                        vi_place = Some(place);
+                        vi_scroll = 0;
+                    }
+                    e => v.effects.push(e),
+                }
+            }
         }
         if text != buffer.projection.visible {
             buffer.replace_with(&text);
@@ -941,14 +1020,7 @@ pub fn body_editor(
         let Buffer { undo, .. } = buffer;
         projection::store_history(ui.ctx(), id, undo);
         node.body = source.into_inner();
-        let range = match v.vi.selection(&text, cur.at) {
-            Some((lo, hi)) if cur.at < cur.anchor => CCursorRange::two(CCursor::new(hi), CCursor::new(lo)),
-            Some((lo, hi)) => CCursorRange::two(CCursor::new(lo), CCursor::new(hi)),
-            None => CCursorRange::one(CCursor::new(cur.at)),
-        };
-        *v.shown = Some(((range.primary.index.0, range.secondary.index.0), cur));
-        state.cursor.set_char_range(Some(range));
-        state.store(ui.ctx(), id);
+        show_vi_cursor(ui.ctx(), id, state, v, &text, cur);
         vi_moved = true;
     }
 
@@ -1012,7 +1084,11 @@ pub fn body_editor(
     let out = edit.show(ui);
     ui.visuals_mut().text_cursor = caret;
     if let Some(v) = env.vi.as_mut() {
-        *v.layout = Some((buffer.projection.visible.clone(), out.galley.clone()));
+        // egui reuses the galley while the text and width are unchanged, so
+        // only copy the shown text when the galley is new.
+        if !v.layout.as_ref().is_some_and(|(_, g)| Arc::ptr_eq(g, &out.galley)) {
+            *v.layout = Some((buffer.projection.visible.clone(), out.galley.clone()));
+        }
         let at = vi_cursor(out.cursor_range, v.shown).at;
         let rect = out.galley.pos_from_cursor(CCursor::new(at)).translate(out.galley_pos.to_vec2());
         if block {
@@ -1025,7 +1101,37 @@ pub fn body_editor(
             let r = egui::Rect::from_min_size(rect.min, egui::vec2(w, rect.height()));
             ui.painter().rect_filled(r, 1.0, look.color.gamma_multiply(0.45));
         }
-        if vi_moved {
+        if vi_place.is_some() || vi_scroll != 0 {
+            let clip = ui.clip_rect();
+            let place = match vi_place {
+                Some(vi::View::Top) => rect.top() - clip.top(),
+                Some(vi::View::Center) => rect.center().y - clip.center().y,
+                Some(vi::View::Bottom) => rect.bottom() - clip.bottom(),
+                _ => 0.0,
+            };
+            let dy = place + vi_scroll as f32 * rect.height().max(1.0);
+            // As in vi, not above the top of the text, and down only until
+            // the last row is at the top: the page runs on a screen past the
+            // text for that (see `edit_tab`).
+            let galley = out.galley.rect.translate(out.galley_pos.to_vec2());
+            let last_row_top = galley.bottom() - out.galley.rows.last().map_or(0.0, |r| r.height());
+            let dy = dy.clamp((galley.top() - clip.top()).min(0.0), (last_row_top - clip.top()).max(0.0));
+            if dy != 0.0 {
+                // The page's scroll area moves by this next frame.
+                ui.data_mut(|d| *d.get_temp_mut_or_default::<f32>(vi_scroll_id()) += dy);
+                ui.ctx().request_repaint();
+            }
+            // Ctrl-e and Ctrl-y leave the cursor where it is unless that's
+            // now off screen. `z` puts its row on screen already.
+            let pos = out.galley_pos.to_vec2();
+            if vi_scroll != 0
+                && let Some(at) = onto_screen(&out.galley, pos, at, clip.translate(egui::vec2(0.0, dy)))
+            {
+                let state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
+                let cur = Cur { at, ..vi_cursor(out.cursor_range, v.shown) };
+                show_vi_cursor(ui.ctx(), id, state, v, &buffer.projection.visible, cur);
+            }
+        } else if vi_moved {
             ui.scroll_to_rect(rect, None);
         }
     }
@@ -1049,8 +1155,9 @@ pub fn body_editor(
             memo.carried_to(&node.body)
         }
     };
-    let marks = marks(&node.body, &flags).into_iter().map(|(range, color)| {
-        (display_index(char_to_byte(&node.body, range.start))..display_index(char_to_byte(&node.body, range.end)), color)
+    // Flags are byte ranges in the source; the galley shows the projection.
+    let marks = marks(&flags).into_iter().map(|(range, color)| {
+        (display_index(range.start)..display_index(range.end), color)
     }).collect::<Vec<_>>();
     paint_marks(ui, &out.galley, out.galley_pos, &marks, look.size);
 

@@ -183,6 +183,8 @@ pub struct GrammarChecker {
     results: RefCell<Option<Receiver<Checked>>>,
     cache: RefCell<HashMap<u64, Arc<Vec<Arc<Issue>>>>>,
     pending: RefCell<HashSet<u64>>,
+    /// Paragraphs the worker has answered this session.
+    answered: std::cell::Cell<usize>,
     /// Words of character and place names. An issue whose flagged words are
     /// all names (like "Dan Dan" as a repeated word) is not shown.
     names: HashSet<String>,
@@ -201,6 +203,7 @@ impl GrammarChecker {
             results: RefCell::new(None),
             cache: RefCell::default(),
             pending: RefCell::default(),
+            answered: std::cell::Cell::new(0),
             names: HashSet::new(),
             off: HashSet::new(),
             ignored: HashSet::new(),
@@ -259,6 +262,7 @@ impl GrammarChecker {
             let mut pending = self.pending.borrow_mut();
             for (key, issues) in rx.try_iter() {
                 pending.remove(&key);
+                self.answered.set(self.answered.get() + 1);
                 cache.insert(key, Arc::new(issues.into_iter().map(Arc::new).collect()));
             }
         }
@@ -270,6 +274,17 @@ impl GrammarChecker {
         let all_names = !words.is_empty()
             && words.iter().all(|r| self.names.contains(&flagged[r.clone()].replace('\u{2019}', "'")));
         !all_names && !self.off.contains(&found.issue.rule) && !self.ignored.contains(&found.key(text))
+    }
+
+    /// Paragraphs sent for checking and not answered yet.
+    pub fn pending(&self) -> usize {
+        self.collect();
+        self.pending.borrow().len()
+    }
+
+    /// Paragraphs the worker has answered this session.
+    pub fn answered(&self) -> usize {
+        self.answered.get()
     }
 
     /// Whether every paragraph sent for checking has been answered.

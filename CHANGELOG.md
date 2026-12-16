@@ -12,6 +12,18 @@ below when it changes.
 
 ## [Unreleased]
 
+### Added
+
+- **vi keys: scrolling.** `zz` puts the cursor's row in the middle of the screen, `zt` at the top and `zb` at the bottom. `z.`, `z<CR>` and `z-` do the same and move to the start of the paragraph's text. With a count, as in `12zz`, they go to that paragraph first. With vi keys on, the page runs on for a screen past the end, so the last paragraphs can be brought to the top or middle too. Ctrl+E and Ctrl+Y scroll a row down or up and move the cursor only if it would leave the screen.
+- **Activity.** Click the message at the right of the status bar to see what Wordmill has been doing: every message with its time, the work still running (audio generation with a Stop button, the ElevenLabs connection, update checks, grammar checking, the next automatic save) and how often the window redraws. A warning dot appears there if Wordmill keeps redrawing while nothing happens.
+
+### Fixed
+
+- **Undo could bring back text from another book.** After opening a different book, Ctrl+Z (or `u` with vi keys) in a section could replace its text with text from the book open before, because sections in different books share numbers. Opening a book now starts every text box with no undo history.
+- **A new section could undo into a deleted one's text.** After undoing an added section, the next new section reused its number and Ctrl+Z in it brought back the undone section's text. Section numbers are no longer reused.
+- **Wordmill no longer keeps the processor busy after you click a card.** Clicking a card or a Plot row, or adding a connection or secret, left the app redrawing continuously until you went back to that section in Text.
+- Less work on every redraw: the status bar counts notes with its word count, a few times a second, instead of on every frame; Find searches the book once per frame instead of twice; chapter cards count their words a few times a second; spelling and grammar underlines no longer rescan the section for each one; and vi keys no longer copy the section's text on every frame.
+
 ## [0.11.0] - 2026-12-10
 
 ### Added
