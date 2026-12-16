@@ -81,6 +81,18 @@ pub struct ViEnv<'a> {
     pub shown: &'a mut Option<((usize, usize), Cur)>,
 }
 
+/// Forget every text box's undo history and caret, and the formatting
+/// snapshots kept beside them. Widget ids come from section and entry ids,
+/// which start at 1 in every book, so after opening another book they would
+/// otherwise undo into the text of the book before.
+pub fn forget_text_history(ctx: &egui::Context) {
+    ctx.data_mut(|d| {
+        d.remove_by_type::<TextEditState>();
+        d.remove_by_type::<projection::UndoSnapshots>();
+        d.remove_by_type::<PendingInline>();
+    });
+}
+
 /// The egui ID of a section's body editor.
 pub fn body_id(node: NodeId) -> Id {
     Id::unique(("body", node))
