@@ -24,8 +24,8 @@ pub enum ViKey {
     Right,
     Up,
     Down,
-    /// Ctrl and a letter: Ctrl-r redoes, and Ctrl-f, b, d and u move by
-    /// the page or half page.
+    /// Ctrl and a letter: Ctrl-r redoes, Ctrl-f, b, d and u move by the
+    /// page or half page, and Ctrl-e and y scroll by a row.
     Ctrl(char),
 }
 
@@ -54,6 +54,23 @@ pub enum Effect {
     Copy(String),
     /// A short note for the status bar, such as an unknown command.
     Message(String),
+    /// Scroll the text: vi knows the cursor but not the screen.
+    View(View),
+}
+
+/// Where `z` puts the cursor's row on screen, or how far Ctrl-e and Ctrl-y
+/// scroll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    /// `zt` and `z<CR>`.
+    Top,
+    /// `zz` and `z.`.
+    Center,
+    /// `zb` and `z-`.
+    Bottom,
+    /// Rows to scroll down (Ctrl-e), or up when negative (Ctrl-y). The
+    /// cursor stays put unless it would go off screen.
+    Scroll(isize),
 }
 
 /// The cursor (`at`) and the other end of the selection (`anchor`), as char
@@ -190,6 +207,9 @@ enum Act {
     SaveQuit,
     Quit,
     Esc,
+    /// `z` and Ctrl-e/y. `start` moves the cursor to the paragraph's first
+    /// non-blank, as `z.`, `z<CR>` and `z-` do.
+    View { view: View, start: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -852,10 +872,28 @@ impl Vi {
                     }
                 }
             }
+            Act::View { view, start } => self.view(view, start, cmd.count, b, c, out),
             Act::SaveQuit => out.extend([Effect::Save, Effect::Leave]),
             Act::Quit => out.push(Effect::Leave),
             Act::Esc => out.push(Effect::Escape),
         }
+    }
+
+    /// `z` and Ctrl-e/y. A count before `z` is a paragraph number to go to
+    /// first, as with `G`; before Ctrl-e or Ctrl-y it's how many rows.
+    fn view(&mut self, view: View, start: bool, count: Option<usize>, b: &[char], c: &mut usize, out: &mut Vec<Effect>) {
+        if let View::Scroll(d) = view {
+            out.push(Effect::View(View::Scroll(d * count.unwrap_or(1) as isize)));
+            return;
+        }
+        if let Some(n) = count {
+            *c = first_nb(b, line_start_n(b, n - 1));
+            self.want = None;
+        } else if start {
+            *c = first_nb(b, ls(b, *c));
+            self.want = None;
+        }
+        out.push(Effect::View(view));
     }
 
     /// Play `keys` as if typed. Returns false once this keystroke has hit a
@@ -1017,6 +1055,7 @@ impl Vi {
                 self.apply_op(Op::Lower, lo, hi, kind, reg, b, c, out, Vec::new());
                 done(self);
             }
+            Act::View { view, start } => self.view(view, start, cmd.count, b, c, out),
             _ => {}
         }
     }
@@ -1500,6 +1539,8 @@ fn parse(keys: &[ViKey], visual: bool) -> Parse {
         Char('u') => Some(Act::Undo),
         Char('U') if visual => Some(Act::Op(Op::Upper, Target::Lines)),
         Ctrl('r') => Some(Act::Redo),
+        Ctrl('e') => Some(Act::View { view: View::Scroll(1), start: false }),
+        Ctrl('y') => Some(Act::View { view: View::Scroll(-1), start: false }),
         Char('.') => Some(Act::Repeat),
         Char('v') => Some(Act::Visual { line: false }),
         Char('V') => Some(Act::Visual { line: true }),
@@ -1516,7 +1557,7 @@ fn parse(keys: &[ViKey], visual: bool) -> Parse {
     }
     let arg = rest.first();
     match k {
-        Char('r' | 'm' | 'q' | '@' | 'Z') if arg.is_none() => return Parse::Need,
+        Char('r' | 'm' | 'q' | '@' | 'Z' | 'z') if arg.is_none() => return Parse::Need,
         Char('r') => {
             return match arg {
                 Some(Char(c)) => done(Act::Replace(*c)),
@@ -1548,6 +1589,18 @@ fn parse(keys: &[ViKey], visual: bool) -> Parse {
                 Some(Char('Q')) => done(Act::Quit),
                 _ => Parse::Bad,
             };
+        }
+        Char('z') => {
+            let (view, start) = match arg {
+                Some(Char('t')) => (View::Top, false),
+                Some(Enter) => (View::Top, true),
+                Some(Char('z')) => (View::Center, false),
+                Some(Char('.')) => (View::Center, true),
+                Some(Char('b')) => (View::Bottom, false),
+                Some(Char('-')) => (View::Bottom, true),
+                _ => return Parse::Bad,
+            };
+            return done(Act::View { view, start });
         }
         Char(io @ ('i' | 'a')) if visual => {
             return match arg {

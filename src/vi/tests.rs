@@ -14,6 +14,8 @@ fn keys(s: &str) -> Vec<ViKey> {
             ("<C-b>", ViKey::Ctrl('b')),
             ("<C-d>", ViKey::Ctrl('d')),
             ("<C-u>", ViKey::Ctrl('u')),
+            ("<C-e>", ViKey::Ctrl('e')),
+            ("<C-y>", ViKey::Ctrl('y')),
         ];
         if let Some((tag, k)) = named.iter().find(|(t, _)| rest.starts_with(t)) {
             out.push(*k);
@@ -550,4 +552,36 @@ fn braces_jump_whole_hard_wrapped_paragraphs() {
         ("|a\nb\n  \t\nc", "}", "a\nb\n  \t\n|c"),
         ("|a\r\nb\r\n\r\nc", "}", "a\r\nb\r\n\r\n|c"),
     ]);
+}
+
+#[test]
+fn z_asks_the_editor_to_place_the_cursor_row() {
+    let view = |start: &str, typed: &str| run_with(&mut Vi::new(), start, typed);
+    for (typed, want) in [("zt", View::Top), ("zz", View::Center), ("zb", View::Bottom)] {
+        assert_eq!(view("one\n  tw|o\nthree", typed), ("one\n  tw|o\nthree".into(), vec![Effect::View(want)]), "{typed}");
+    }
+    // `z<CR>`, `z.` and `z-` also go to the paragraph's first non-blank.
+    for (typed, want) in [("z<CR>", View::Top), ("z.", View::Center), ("z-", View::Bottom)] {
+        assert_eq!(view("one\n  tw|o\nthree", typed), ("one\n  |two\nthree".into(), vec![Effect::View(want)]), "{typed}");
+    }
+    // A count is a paragraph to go to first.
+    assert_eq!(view("|one\n  two\nthree", "2zz"), ("one\n  |two\nthree".into(), vec![Effect::View(View::Center)]));
+    assert_eq!(view("|one\ntwo", "9zt"), ("one\n|two".into(), vec![Effect::View(View::Top)]));
+    // Not a command: nothing moves, and the next key works.
+    assert_eq!(view("|one two", "zqw"), ("one |two".into(), vec![]));
+}
+
+#[test]
+fn ctrl_e_and_ctrl_y_scroll_by_rows() {
+    let view = |typed: &str| run_with(&mut Vi::new(), "one\nt|wo", typed);
+    assert_eq!(view("<C-e>"), ("one\nt|wo".into(), vec![Effect::View(View::Scroll(1))]));
+    assert_eq!(view("<C-y>"), ("one\nt|wo".into(), vec![Effect::View(View::Scroll(-1))]));
+    assert_eq!(view("3<C-e>"), ("one\nt|wo".into(), vec![Effect::View(View::Scroll(3))]));
+    // In Visual mode too, keeping the selection.
+    let mut vi = Vi::new();
+    let (_, effects) = run_with(&mut vi, "one\nt|wo", "vzz<C-y>");
+    assert_eq!(effects, [Effect::View(View::Center), Effect::View(View::Scroll(-1))]);
+    assert_eq!(vi.mode, Mode::Visual);
+    // They aren't changes: `.` doesn't repeat them.
+    assert_eq!(run("|one two", "dwzz."), "|");
 }

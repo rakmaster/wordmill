@@ -12,6 +12,10 @@ below when it changes.
 
 ## [Unreleased]
 
+### Added
+
+- **vi keys: scrolling.** `zz` puts the cursor's row in the middle of the screen, `zt` at the top and `zb` at the bottom. `z.`, `z<CR>` and `z-` do the same and move to the start of the paragraph's text. With a count, as in `12zz`, they go to that paragraph first. With vi keys on, the page runs on for a screen past the end, so the last paragraphs can be brought to the top or middle too. Ctrl+E and Ctrl+Y scroll a row down or up and move the cursor only if it would leave the screen.
+
 ### Fixed
 
 - **Undo could bring back text from another book.** After opening a different book, Ctrl+Z (or `u` with vi keys) in a section could replace its text with text from the book open before, because sections in different books share numbers. Opening a book now starts every text box with no undo history.
