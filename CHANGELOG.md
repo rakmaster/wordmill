@@ -19,6 +19,7 @@ below when it changes.
 
 ### Fixed
 
+- **Undoing an outline change keeps later writing.** Moving, adding or deleting a section and then undoing that change preserves edits in the other sections. If undo would remove a new or imported section you edited, Wordmill keeps it and explains why.
 - **Undo could bring back text from another book.** After opening a different book, Ctrl+Z (or `u` with vi keys) in a section could replace its text with text from the book open before, because sections in different books share numbers. Opening a book now starts every text box with no undo history.
 - **A new section could undo into a deleted one's text.** After undoing an added section, the next new section reused its number and Ctrl+Z in it brought back the undone section's text. Section numbers are no longer reused.
 - **Wordmill no longer keeps the processor busy after you click a card.** Clicking a card or a Plot row, or adding a connection or secret, left the app redrawing continuously until you went back to that section in Text.

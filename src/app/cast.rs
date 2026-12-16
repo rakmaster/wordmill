@@ -70,7 +70,7 @@ impl App {
             }
         }
         if changed > 0 {
-            self.record_undo(before);
+            self.manuscript_undo(before);
             self.dirty = true;
             self.message = format!("Cleaned spacing in {changed} sections");
         } else {

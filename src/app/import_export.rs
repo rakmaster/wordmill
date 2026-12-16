@@ -175,7 +175,7 @@ impl App {
                 }
             }
         if do_import {
-            self.snapshot();
+            let before = self.book.clone();
             let text = std::mem::take(&mut self.import_text);
             self.message = match self.import_mode {
                 ImportMode::Outline => format!("Imported {} sections", self.book.import_outline(&text)),
@@ -192,6 +192,7 @@ impl App {
                     format!("Imported {s} sections; characters: {a} added, {u} updated; background entries: {w}")
                 }
             };
+            self.record_import(before);
             if self.selected_char.is_none() {
                 self.selected_char = self.book.characters.first().map(|c| c.id);
             }

@@ -447,7 +447,7 @@ impl App {
                     self.message = "Couldn't save the current book as a version, so nothing was restored.".into();
                     return;
                 }
-                self.snapshot();
+                self.manuscript_undo(self.book.clone());
                 let mut restored = (*old).clone();
                 restored.keep_ids_after(&self.book);
                 // The log records what happened, so restoring an older book
@@ -478,7 +478,7 @@ impl App {
             Some(Act::RestoreSection(id, title)) => {
                 let before = self.book.clone();
                 if versions::restore_section(&mut self.book, &old, id) {
-                    self.record_undo(before);
+                    self.manuscript_undo(before);
                     self.dirty = true;
                     self.format_cache = None;
                     self.message = format!("Restored \u{201C}{title}\u{201D} from \u{201C}{}\u{201D}. Undo puts it back.", v.label());

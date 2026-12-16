@@ -449,7 +449,7 @@ pub struct App {
     mention_cache: Option<(u64, HashMap<NodeId, Vec<Match>>)>,
     portraits: HashMap<NodeId, (u64, egui::TextureHandle)>,
     find: FindState,
-    undo: Vec<Book>,
+    undo: Vec<outline::Undo>,
     scroll_request: Option<NodeId>,
     goto: Option<(NodeId, usize)>,
     /// The scroll/goto request the app last repainted for, and how many
@@ -1339,7 +1339,7 @@ mod tests {
         app.apply(OutlineAction::Up(section));
 
         assert_eq!(app.undo.len(), MAX_UNDO);
-        assert_eq!(app.undo[0].title, "Draft 0");
+        assert!(matches!(&app.undo[0], outline::Undo::Metadata(b, _) if b.title == "Draft 0"));
         assert!(!app.dirty);
     }
 }
