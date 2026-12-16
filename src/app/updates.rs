@@ -117,14 +117,29 @@ fn mac_download_arch() -> Option<&'static str> {
 }
 
 impl Check {
+    pub(super) fn running(&self) -> bool {
+        matches!(self, Self::Running(_))
+    }
+
+    /// Take the answer if it has come, and say what it was. Called every
+    /// frame, so a check finishes even with Settings closed.
+    pub(super) fn poll(&mut self) -> Option<String> {
+        let Self::Running(result) = self else { return None };
+        let result = match result.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Disconnected) => Err(()),
+            Err(mpsc::TryRecvError::Empty) => return None,
+        };
+        let text = match &result {
+            Ok(None) => "Update check: you're up to date".to_string(),
+            Ok(Some(u)) => format!("Update check: Wordmill {} is available", u.version),
+            Err(()) => "Update check failed".to_string(),
+        };
+        *self = Self::Finished(result);
+        Some(text)
+    }
+
     pub(super) fn show(&mut self, ui: &mut egui::Ui) {
-        if let Self::Running(result) = self {
-            match result.try_recv() {
-                Ok(result) => *self = Self::Finished(result),
-                Err(mpsc::TryRecvError::Disconnected) => *self = Self::Finished(Err(())),
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
 
         ui.label(format!("Installed version {}", crate::VERSION));
         let running = matches!(self, Self::Running(_));

@@ -44,6 +44,7 @@ impl App {
         self.settings_open = false;
         self.focus = None;
         self.message.clear();
+        self.activity.footer.clear();
         match shot {
             Shot::Edit | Shot::Spellcheck => {}
             Shot::Format => {

@@ -15,6 +15,8 @@ impl App {
         self.spell = SpellChecker::new(&book.custom_words);
         self.spell_terms.clear();
         self.mention_cache = None;
+        self.word_total.0 = f64::NEG_INFINITY;
+        self.card_words.0 = f64::NEG_INFINITY;
         self.selected_char = book.characters.first().map(|c| c.id);
         self.selected_world = book.world.first().map(|e| e.id);
         self.selected = book.roots.first().map(|n| n.id);

@@ -526,17 +526,16 @@ impl Checked {
     }
 }
 
-/// Char ranges to underline and their colours. Spelling wins where a word
+/// Byte ranges to underline and their colours. Spelling wins where a word
 /// has both, and overlapping grammar issues keep the first.
-fn marks(text: &str, flags: &[Flag]) -> Vec<(Range<usize>, Color32)> {
-    let chars = |r: Range<usize>| byte_to_char(text, r.start)..byte_to_char(text, r.end);
+fn marks(flags: &[Flag]) -> Vec<(Range<usize>, Color32)> {
     let mut out: Vec<(Range<usize>, Color32)> = Vec::new();
     for f in flags {
         let color = match f {
             Flag::Spelling(_) => SPELLING_RED,
             Flag::Grammar(_) => GRAMMAR_BLUE,
         };
-        let r = chars(f.range().clone());
+        let r = f.range().clone();
         if !out.iter().any(|(o, _)| o.start < r.end && r.start < o.end) {
             out.push((r, color));
         }
@@ -1085,7 +1084,11 @@ pub fn body_editor(
     let out = edit.show(ui);
     ui.visuals_mut().text_cursor = caret;
     if let Some(v) = env.vi.as_mut() {
-        *v.layout = Some((buffer.projection.visible.clone(), out.galley.clone()));
+        // egui reuses the galley while the text and width are unchanged, so
+        // only copy the shown text when the galley is new.
+        if !v.layout.as_ref().is_some_and(|(_, g)| Arc::ptr_eq(g, &out.galley)) {
+            *v.layout = Some((buffer.projection.visible.clone(), out.galley.clone()));
+        }
         let at = vi_cursor(out.cursor_range, v.shown).at;
         let rect = out.galley.pos_from_cursor(CCursor::new(at)).translate(out.galley_pos.to_vec2());
         if block {
@@ -1152,8 +1155,9 @@ pub fn body_editor(
             memo.carried_to(&node.body)
         }
     };
-    let marks = marks(&node.body, &flags).into_iter().map(|(range, color)| {
-        (display_index(char_to_byte(&node.body, range.start))..display_index(char_to_byte(&node.body, range.end)), color)
+    // Flags are byte ranges in the source; the galley shows the projection.
+    let marks = marks(&flags).into_iter().map(|(range, color)| {
+        (display_index(range.start)..display_index(range.end), color)
     }).collect::<Vec<_>>();
     paint_marks(ui, &out.galley, out.galley_pos, &marks, look.size);
 

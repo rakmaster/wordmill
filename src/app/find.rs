@@ -40,7 +40,10 @@ impl App {
         self.goto_match(&m);
     }
 
-    pub(super) fn find_bar(&mut self, ui: &mut egui::Ui, matches: &[Match]) {
+    /// The find bar. Returns true when the query or the book changed, so the
+    /// caller's matches are out of date.
+    pub(super) fn find_bar(&mut self, ui: &mut egui::Ui, matches: &[Match]) -> bool {
+        let query = self.find.query.clone();
         let mut next = false;
         let mut prev = false;
         let mut replace_one = false;
@@ -125,6 +128,7 @@ impl App {
             self.find.status = format!("Replaced {n}");
             self.find.current = 0;
         }
+        replace_one || replace_all || self.find.query != query
     }
 }
 
