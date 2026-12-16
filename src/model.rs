@@ -63,7 +63,7 @@ fn infer_kind(title: &str) -> NodeKind {
 /// One outline item. Its `title` and `synopsis` are the outline entry; its
 /// `body` is the manuscript text of that section. Because the manuscript is
 /// derived from the outline tree, the two can never diverge.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub id: NodeId,
     pub title: String,

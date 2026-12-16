@@ -338,7 +338,11 @@ impl App {
     /// The first change in a field since typing moved there is an undo step.
     fn sf_typing(&mut self, field: SfField) {
         if self.sf_typing != Some(field) {
-            self.snapshot();
+            if field.0 == 2 {
+                self.manuscript_undo(self.book.clone());
+            } else {
+                self.snapshot();
+            }
             self.sf_typing = Some(field);
         }
         self.dirty = true;

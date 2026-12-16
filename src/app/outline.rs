@@ -2,10 +2,86 @@
 
 use crate::{editor, icons};
 use crate::icons::Icon;
-use crate::model::{Book, DropPos, NodeId, NodeKind};
+use crate::model::{Book, DropPos, Node, NodeId, NodeKind};
 use eframe::egui::{Align2, FontId, Sense, Stroke, self, vec2};
 use std::collections::HashMap;
 use super::{App, Filter, Front, MAX_UNDO, OutlineAction, Row, Side, Tab, labels, outline_rename_id, plot, status};
+
+// Tree edits store only the inverse operation. Moving a section back moves
+// its current contents, including any edits made after the move.
+pub(super) enum Undo {
+    Added(Box<Node>),
+    Deleted(Box<Node>, Location),
+    Moved(NodeId, NodeId, DropPos),
+    Metadata(Box<Book>, Vec<Node>),
+    Manuscript(Box<Book>),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Location {
+    parent: Option<NodeId>,
+    after: Option<NodeId>,
+    next: Option<NodeId>,
+}
+
+impl Location {
+    fn find(nodes: &[Node], parent: Option<NodeId>, id: NodeId) -> Option<Self> {
+        let mut after = None;
+        for (i, node) in nodes.iter().enumerate() {
+            if node.id == id {
+                return Some(Self { parent, after, next: nodes.get(i + 1).map(|n| n.id) });
+            }
+            if let Some(found) = Self::find(&node.children, Some(node.id), id) {
+                return Some(found);
+            }
+            after = Some(node.id);
+        }
+        None
+    }
+
+    // Prefer a sibling. A sole child can go back inside its parent.
+    // A sole root has nowhere outside its subtree to move to.
+    fn anchor(self) -> Option<(NodeId, DropPos)> {
+        self.after.map(|id| (id, DropPos::After))
+            .or_else(|| self.next.map(|id| (id, DropPos::Before)))
+            .or_else(|| self.parent.map(|id| (id, DropPos::Inside)))
+    }
+}
+
+// Folding a row is a view change, not an edit to its contents.
+fn same_section(original: &mut Node, current: &Node) -> bool {
+    fn match_folds(a: &mut Node, b: &Node) {
+        a.collapsed = b.collapsed;
+        for (left, right) in a.children.iter_mut().zip(&b.children) {
+            match_folds(left, right);
+        }
+    }
+    match_folds(original, current);
+    original == current
+}
+
+// Non-text commands (e.g. changing a status) share the outline stack.
+// Carry live text across their snapshots, matching by ID, never by row.
+fn keep_text(before: &mut Book, current: &mut Book) {
+    fn collect(nodes: &mut [Node], text: &mut HashMap<NodeId, (String, String, String)>) {
+        for n in nodes {
+            let fields = (std::mem::take(&mut n.title), std::mem::take(&mut n.synopsis), std::mem::take(&mut n.body));
+            text.insert(n.id, fields);
+            collect(&mut n.children, text);
+        }
+    }
+    fn restore(nodes: &mut [Node], text: &mut HashMap<NodeId, (String, String, String)>) {
+        for n in nodes {
+            if let Some(fields) = text.remove(&n.id) {
+                (n.title, n.synopsis, n.body) = fields;
+            }
+            restore(&mut n.children, text);
+        }
+    }
+    let mut text = HashMap::new();
+    collect(&mut current.roots, &mut text);
+    restore(&mut before.roots, &mut text);
+}
 
 impl App {
     pub(super) fn snapshot(&mut self) {
@@ -13,23 +89,80 @@ impl App {
     }
 
     pub(super) fn record_undo(&mut self, before: Book) {
-        self.undo.push(before);
+        self.push_undo(Undo::Metadata(Box::new(before), Vec::new()));
+    }
+
+    // Plain-text outline imports append new roots (and can replace the
+    // untouched starter chapter). Keep only the new subtrees for comparison.
+    pub(super) fn record_import(&mut self, before: Book) {
+        let existing: std::collections::HashSet<_> = before.roots.iter().map(|n| n.id).collect();
+        let added = self.book.roots.iter().filter(|n| !existing.contains(&n.id)).cloned().collect();
+        self.push_undo(Undo::Metadata(Box::new(before), added));
+    }
+
+    pub(super) fn manuscript_undo(&mut self, before: Book) {
+        self.push_undo(Undo::Manuscript(Box::new(before)));
+    }
+
+    fn push_undo(&mut self, entry: Undo) {
+        self.undo.push(entry);
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
     }
 
     pub(super) fn undo_outline(&mut self) {
-        if let Some(mut b) = self.undo.pop() {
-            // Never hand out an id again: text history and widget state are
-            // keyed by it, and would carry over to the new section.
-            b.keep_ids_after(&self.book);
-            self.book = b;
-            self.format_selection = None;
-            if self.selected.is_some_and(|s| self.book.find(s).is_none()) {
-                self.selected = self.book.roots.first().map(|n| n.id);
+        let Some(entry) = self.undo.pop() else { return };
+        match entry {
+            Undo::Added(mut original) => {
+                let Some(current) = self.book.find(original.id) else { return };
+                if !same_section(&mut original, current) {
+                    self.undo.push(Undo::Added(original));
+                    self.message = "Undo stopped to keep edits in the added section.".into();
+                    return;
+                }
+                self.book.remove(original.id);
             }
+            Undo::Deleted(node, at) => {
+                self.book.insert_node(at.parent, at.after, *node);
+            }
+            Undo::Moved(id, target, pos) => {
+                self.book.move_to(id, target, pos);
+            }
+            Undo::Metadata(mut before, mut added) => {
+                let roots = &self.book.roots;
+                let start = roots.len().saturating_sub(added.len());
+                if roots.len() < added.len()
+                    || !added.iter_mut().zip(&roots[start..]).all(|(a, b)| same_section(a, b))
+                {
+                    self.undo.push(Undo::Metadata(before, added));
+                    self.message = "Undo stopped to keep edits in the imported sections.".into();
+                    return;
+                }
+                keep_text(&mut before, &mut self.book);
+                before.keep_ids_after(&self.book);
+                self.book = *before;
+            }
+            Undo::Manuscript(mut before) => {
+                before.keep_ids_after(&self.book);
+                self.book = *before;
+            }
+        }
+        self.format_selection = None;
+        if self.selected.is_some_and(|s| self.book.find(s).is_none()) {
+            self.selected = self.book.roots.first().map(|n| n.id);
+        }
+        self.scroll_request = self.selected;
+        self.dirty = true;
+    }
+
+    fn move_section(&mut self, id: NodeId, f: impl FnOnce(&mut Book) -> bool) {
+        if let Some((target, pos)) = Location::find(&self.book.roots, None, id).and_then(Location::anchor)
+            && f(&mut self.book)
+        {
+            self.push_undo(Undo::Moved(id, target, pos));
             self.dirty = true;
+            self.scroll_request = self.selected;
         }
     }
 
@@ -47,25 +180,22 @@ impl App {
                 }
             }
             OutlineAction::AddRoot => {
-                self.snapshot();
                 let n = self.book.flatten().len() + 1;
                 let new = self.book.add_child(None, &format!("Section {n}"));
                 self.select_new(new);
             }
             OutlineAction::AddChild(id) => {
-                self.snapshot();
                 let new = self.book.add_child(Some(id), "New section");
                 self.select_new(new);
             }
             OutlineAction::AddAfter(id) => {
-                self.snapshot();
                 let new = self.book.add_sibling_after(id, "New section");
                 self.select_new(new);
             }
-            OutlineAction::Up(id) => self.structural(|b| b.move_up(id)),
-            OutlineAction::Down(id) => self.structural(|b| b.move_down(id)),
-            OutlineAction::Indent(id) => self.structural(|b| b.indent(id)),
-            OutlineAction::Outdent(id) => self.structural(|b| b.outdent(id)),
+            OutlineAction::Up(id) => self.move_section(id, |b| b.move_up(id)),
+            OutlineAction::Down(id) => self.move_section(id, |b| b.move_down(id)),
+            OutlineAction::Indent(id) => self.move_section(id, |b| b.indent(id)),
+            OutlineAction::Outdent(id) => self.move_section(id, |b| b.outdent(id)),
             OutlineAction::SetKind(id, kind) => self.structural(|b| b.set_kind(id, kind)),
             OutlineAction::SetStatus(id, s) => self.structural(|b| b.set_status(id, s)),
             OutlineAction::Filter(f) => self.outline_filter = f,
@@ -92,8 +222,9 @@ impl App {
             OutlineAction::Delete(id) => {
                 let order = self.book.flatten();
                 let idx = order.iter().position(|(i, _, _)| *i == id);
-                self.snapshot();
-                self.book.remove(id);
+                let Some(at) = Location::find(&self.book.roots, None, id) else { return };
+                let Some(node) = self.book.remove(id) else { return };
+                self.push_undo(Undo::Deleted(Box::new(node), at));
                 self.dirty = true;
                 if self.selected.is_some_and(|s| self.book.find(s).is_none()) {
                     let order = self.book.flatten();
@@ -102,12 +233,14 @@ impl App {
                         .map(|(i, _, _)| *i);
                 }
             }
-            OutlineAction::Drop(id, target, pos) => self.structural(|b| b.move_to(id, target, pos)),
+            OutlineAction::Drop(id, target, pos) => self.move_section(id, |b| b.move_to(id, target, pos)),
         }
     }
 
     fn select_new(&mut self, id: Option<NodeId>) {
         if let Some(id) = id {
+            let original = self.book.find(id).expect("just added").clone();
+            self.push_undo(Undo::Added(Box::new(original)));
             self.selected = Some(id);
             self.scroll_request = Some(id);
             self.dirty = true;
@@ -494,5 +627,122 @@ impl App {
             egui::DragAndDrop::clear_payload(ui.ctx());
         }
         acts
+    }
+}
+
+#[cfg(test)]
+mod undo_tests {
+    use super::*;
+    use crate::model::{Status, read_book_file, write_book_file};
+
+    fn app() -> App {
+        let context = eframe::CreationContext::_new_kittest(egui::Context::default());
+        App::new(&context, None, false)
+    }
+
+    #[test]
+    fn undo_add_keeps_later_edits_in_existing_section() {
+        let mut app = app();
+        let existing = app.book.roots[0].id;
+        let count = app.book.roots.len();
+        app.apply(OutlineAction::AddRoot);
+        assert_eq!(app.book.roots.len(), count + 1);
+        let added = app.selected.unwrap();
+        app.book.find_mut(existing).unwrap().body = "Later draft".into();
+        app.undo_outline();
+        assert_eq!(app.book.roots.len(), count);
+        assert_eq!(app.book.find(existing).unwrap().body, "Later draft");
+        app.apply(OutlineAction::AddAfter(existing));
+        assert_ne!(app.selected, Some(added));
+    }
+
+    #[test]
+    fn edited_add_is_protected_and_explicit_delete_is_reversible() {
+        let mut app = app();
+        let parent = app.book.roots[0].id;
+        app.apply(OutlineAction::AddChild(parent));
+        let child = app.selected.unwrap();
+        app.book.find_mut(child).unwrap().synopsis = "New idea".into();
+        app.dirty = false;
+        app.undo_outline();
+        assert!(!app.dirty);
+        assert_eq!(app.undo.len(), 1);
+        assert!(app.message.contains("Undo stopped"));
+        assert_eq!(app.book.find(child).unwrap().synopsis, "New idea");
+        app.apply(OutlineAction::Delete(child));
+        app.book.find_mut(parent).unwrap().body = "After deletion".into();
+        app.undo_outline();
+        assert_eq!(app.book.find(parent).unwrap().body, "After deletion");
+        assert_eq!(app.book.find(child).unwrap().synopsis, "New idea");
+    }
+
+    #[test]
+    fn undo_nested_moves_and_delete_survives_save_and_reopen() {
+        let mut app = app();
+        let a = app.book.roots[0].id;
+        let b = app.book.add_child(None, "Second").unwrap();
+        let child = app.book.add_child(Some(a), "Child").unwrap();
+        let sub = app.book.add_child(Some(child), "Scene").unwrap();
+        app.apply(OutlineAction::Drop(child, b, DropPos::Inside));
+        app.apply(OutlineAction::Down(a));
+        app.apply(OutlineAction::Delete(a));
+        let scene = app.book.find_mut(sub).unwrap();
+        scene.title = "Changed".into();
+        scene.synopsis = "New summary".into();
+        scene.body = "**Café** [[note]]".into();
+        app.book.author = "Later author".into();
+        for _ in 0..3 {
+            app.undo_outline();
+        }
+        let dir = std::env::temp_dir().join(format!("wordmill-outline-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("draft.novel");
+        write_book_file(&path, &app.book).unwrap();
+        let (saved, _) = read_book_file(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        assert_eq!(saved.author, "Later author");
+        assert_eq!(saved.roots[0].id, a);
+        assert_eq!(saved.roots[1].id, b);
+        assert_eq!(saved.roots[0].children[0].id, child);
+        let scene = &saved.roots[0].children[0].children[0];
+        assert_eq!(scene.id, sub);
+        assert_eq!(scene.title, "Changed");
+        assert_eq!(scene.synopsis, "New summary");
+        assert_eq!(scene.body, "**Café** [[note]]");
+    }
+
+    #[test]
+    fn undo_import_protects_new_drafts_and_keeps_existing_edits() {
+        let mut app = app();
+        app.book.roots[0].body = "Existing".into();
+        let before = app.book.clone();
+        assert_eq!(app.book.import_outline("Part I: Arrival\nChapter 1: Train"), 2);
+        app.record_import(before);
+        app.book.roots[0].body.push_str(" draft");
+        app.book.roots[1].children[0].body = "New scene".into();
+        app.undo_outline();
+        assert_eq!(app.book.roots[1].children[0].body, "New scene");
+        app.book.roots[1].children[0].body.clear();
+        app.book.roots[1].collapsed = true;
+        app.undo_outline();
+        assert_eq!(app.book.roots.len(), 1);
+        assert_eq!(app.book.roots[0].body, "Existing draft");
+    }
+
+    #[test]
+    fn undo_status_after_indent_keeps_new_text() {
+        let mut app = app();
+        let id = app.book.add_child(None, "Next").unwrap();
+        app.apply(OutlineAction::Indent(id));
+        app.apply(OutlineAction::SetStatus(id, Some(Status::Done)));
+        app.book.find_mut(id).unwrap().body = "Still here".into();
+        app.undo_outline();
+        assert_eq!(app.book.find(id).unwrap().status, None);
+        app.undo_outline();
+        assert_eq!(app.book.roots[1].body, "Still here");
+        app.apply(OutlineAction::Up(id));
+        app.undo_outline();
+        assert_eq!(app.book.roots[1].id, id);
     }
 }

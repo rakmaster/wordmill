@@ -109,7 +109,7 @@ impl App {
         }
         if replace_one && !matches.is_empty() {
             let i = self.find.current.min(matches.len() - 1);
-            self.snapshot();
+            self.manuscript_undo(self.book.clone());
             search::replace_one(&mut self.book, &matches[i], &self.find.with.clone());
             self.dirty = true;
             self.find.status = "Replaced 1".into();
@@ -122,7 +122,7 @@ impl App {
             }
         }
         if replace_all && !matches.is_empty() {
-            self.snapshot();
+            self.manuscript_undo(self.book.clone());
             let n = search::replace_all(&mut self.book, &self.find.query, &self.find.with.clone());
             self.dirty = true;
             self.find.status = format!("Replaced {n}");

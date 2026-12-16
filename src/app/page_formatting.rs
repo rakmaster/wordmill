@@ -198,7 +198,7 @@ impl App {
             anchor: byte(updated.start),
             head: byte(updated.end),
         });
-        self.snapshot();
+        self.manuscript_undo(self.book.clone());
         self.book.find_mut(selection.section).unwrap().body = body;
         self.dirty = true;
         self.format_reveal_selection = true;
