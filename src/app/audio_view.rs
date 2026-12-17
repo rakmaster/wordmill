@@ -854,7 +854,7 @@ impl App {
 
     /// Recompute book-wide attribution only when text, hand-set speakers or
     /// character names change.
-    fn refresh_audio_cache(&mut self) {
+    pub(super) fn refresh_audio_cache(&mut self) {
         let mut h = DefaultHasher::new();
         for (id, _, _) in self.book.flatten() {
             if let Some(n) = self.book.find(id) {
