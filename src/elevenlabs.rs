@@ -296,12 +296,21 @@ impl Client {
                 let _ = tx.send(Event::Progress { section, done: i + 1, total });
                 ctx.request_repaint();
             }
+            // A book switch can cancel the job during its final request.
+            if cancel.load(Ordering::Relaxed) {
+                result = Err("Cancelled".into());
+            }
             if result.is_ok() {
                 result = write_atomic(&path, &audio).map_err(|e| format!("Could not save {}: {e}", path.display()));
             }
             let _ = tx.send(Event::Generated { section, result });
             ctx.request_repaint();
         });
+    }
+
+    #[cfg(test)]
+    pub fn test_sender(&self) -> Sender<Event> {
+        self.tx.clone()
     }
 
     pub fn poll(&self) -> Vec<Event> {
