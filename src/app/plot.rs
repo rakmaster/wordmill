@@ -257,7 +257,9 @@ impl App {
             if let Some((rid, text, fresh)) = &mut self.plot_rename
                 && rid == id
             {
-                let resp = ui.put(rect.shrink2(vec2(0.0, 4.0)), egui::TextEdit::singleline(text).hint_text("Plotline name"));
+                let resp = ui.put(rect.shrink2(vec2(0.0, 4.0)), egui::TextEdit::singleline(text)
+                    .id(egui::Id::unique(("plot-name", id)))
+                    .hint_text("Plotline name"));
                 if *fresh {
                     resp.request_focus();
                     *fresh = false;
@@ -305,7 +307,9 @@ impl App {
                 ui.weak("What it's about");
                 let mut d = descriptions.get(id).cloned().unwrap_or_default();
                 if ui
-                    .add(egui::TextEdit::multiline(&mut d).desired_rows(3).desired_width(220.0).hint_text("A line or two"))
+                    .add(egui::TextEdit::multiline(&mut d)
+                        .id(egui::Id::unique(("plot-description", id)))
+                        .desired_rows(3).desired_width(220.0).hint_text("A line or two"))
                     .changed()
                 {
                     acts.push(PlotAct::Describe(*id, d));
@@ -415,6 +419,7 @@ impl App {
                 && pl == pid
             {
                 let edit = egui::TextEdit::multiline(text)
+                    .id(egui::Id::unique(("plot-note", id, pid)))
                     .font(FontId::proportional(12.0))
                     .hint_text(format!("What happens to \u{201C}{pname}\u{201D} here"))
                     .margin(egui::Margin::symmetric(8, 6));

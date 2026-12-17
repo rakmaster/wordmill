@@ -559,7 +559,7 @@ impl App {
                     if questionnaire {
                         ui.scroll_to_cursor(Some(egui::Align::TOP));
                     }
-                    changed |= questionnaire::show(ui, &mut c.questionnaire, questionnaire);
+                    changed |= questionnaire::show(ui, c.id, &mut c.questionnaire, questionnaire);
                     *dirty |= changed;
 
                     ui.add_space(8.0);

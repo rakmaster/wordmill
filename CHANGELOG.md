@@ -21,6 +21,7 @@ below when it changes.
 
 ### Fixed
 
+- **Undo stays with the entry you edited.** Switching Plot cells or reordering Timeline moments or Snowflake entries could make Undo paste text from another entry. Each field now keeps its own history.
 - **Undoing an outline change keeps later writing.** Moving, adding or deleting a section and then undoing that change preserves edits in the other sections. If undo would remove a new or imported section you edited, Wordmill keeps it and explains why.
 - **Undo could bring back text from another book.** After opening a different book, Ctrl+Z (or `u` with vi keys) in a section could replace its text with text from the book open before, because sections in different books share numbers. Opening a book now starts every text box with no undo history.
 - **A new section could undo into a deleted one's text.** After undoing an added section, the next new section reused its number and Ctrl+Z in it brought back the undone section's text. Section numbers are no longer reused.
