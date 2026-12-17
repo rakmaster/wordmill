@@ -261,6 +261,8 @@ struct FindState {
 }
 
 mod activity;
+#[cfg(test)]
+mod profile;
 mod focus;
 mod goals;
 mod sprint;

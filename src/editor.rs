@@ -1417,6 +1417,25 @@ mod formatting_tests {
 }
 
 #[cfg(test)]
+pub(crate) fn profile_projection(source: &str) {
+    std::hint::black_box(Projection::new(source));
+}
+
+#[cfg(test)]
+pub(crate) fn profile_layout(ui: &egui::Ui, source: &str) {
+    let look = Look {
+        size: 18.0,
+        color: ui.visuals().text_color(),
+        weak: ui.visuals().weak_text_color(),
+        manuscript: false,
+        terminal: false,
+        note: note_fill(ui.visuals()),
+    };
+    let job = build_job(source, 680.0, look, &[], None);
+    std::hint::black_box(layout_editor_job(ui, job, source));
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

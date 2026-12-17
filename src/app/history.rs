@@ -136,7 +136,7 @@ impl App {
     }
 
     /// Everything a comparison depends on in the current book.
-    fn book_hash(&self) -> u64 {
+    pub(super) fn book_hash(&self) -> u64 {
         let mut h = DefaultHasher::new();
         for (id, depth, _) in self.book.flatten() {
             (id, depth).hash(&mut h);
