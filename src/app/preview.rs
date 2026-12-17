@@ -571,7 +571,9 @@ mod tests {
         assert_eq!(heading.galley.job.text, "alpha café and bold text.");
         assert!(app.book.roots[0].body.starts_with("## "));
         assert!(app.page_formatting_state().is_some());
-        app.undo_outline();
+        app.launcher = false;
+        app.tab = crate::app::Tab::Format;
+        app.menu_history(&ctx, true);
         assert_eq!(app.book.roots[0].body, "alpha [[private]] *café* and **bold** text.");
 
         // The same selected paragraph can switch list styles before saving.

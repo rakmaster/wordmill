@@ -24,6 +24,8 @@ pub enum MenuAction {
     ExportAudio,
     Quit,
     Undo,
+    Redo,
+    OutlineUndo,
     Find,
     FindReplace,
     CheckSpelling,
@@ -57,6 +59,8 @@ impl MenuAction {
             "export_audio" => Self::ExportAudio,
             "quit" => Self::Quit,
             "undo" => Self::Undo,
+            "redo" => Self::Redo,
+            "outline_undo" => Self::OutlineUndo,
             "find" => Self::Find,
             "replace" => Self::FindReplace,
             "spell" => Self::CheckSpelling,
@@ -154,7 +158,7 @@ impl NativeMenu {
         ]);
 
         let edit_menu = Submenu::new("Edit", true);
-        let undo = item("undo", "Undo outline change", accel(Code::KeyZ));
+        let undo = item("outline_undo", "Undo outline change", None);
         let spell_on = CheckMenuItem::with_id(
             MenuId::new("spell_on"),
             "Underline misspelled words",
@@ -164,6 +168,8 @@ impl NativeMenu {
         );
         let grammar_on = CheckMenuItem::with_id(MenuId::new("grammar_on"), "Underline grammar problems", true, true, None);
         let _ = edit_menu.append_items(&[
+            &item("undo", "Undo", accel(Code::KeyZ)),
+            &item("redo", "Redo", Some(Accelerator::new(Some(cmd | Modifiers::SHIFT), Code::KeyZ))),
             &undo,
             &sep(),
             &item("find", "Find…", accel(Code::KeyF)),

@@ -11,7 +11,7 @@ use std::ops::Range;
 
 #[derive(Clone, Copy)]
 pub(super) struct Selection {
-    section: NodeId,
+    pub(super) section: NodeId,
     anchor: usize,
     head: usize,
 }
@@ -198,7 +198,8 @@ impl App {
             anchor: byte(updated.start),
             head: byte(updated.end),
         });
-        self.manuscript_undo(self.book.clone());
+        editor::history::record(&self.ctx, selection.section, node.body.clone());
+        self.format_history = Some(selection.section);
         self.book.find_mut(selection.section).unwrap().body = body;
         self.dirty = true;
         self.format_reveal_selection = true;

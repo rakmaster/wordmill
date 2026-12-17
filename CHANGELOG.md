@@ -14,6 +14,8 @@ below when it changes.
 
 ### Added
 
+- **Text undo and redo by section.** Switch sections without losing your history. Edit → Undo and Redo, the platform shortcuts, and vi’s `u` and Ctrl+R share the same manuscript history, including spelling fixes and formatting. Undo outline change remains a separate command.
+
 - **vi keys: scrolling.** `zz` puts the cursor's row in the middle of the screen, `zt` at the top and `zb` at the bottom. `z.`, `z<CR>` and `z-` do the same and move to the start of the paragraph's text. With a count, as in `12zz`, they go to that paragraph first. With vi keys on, the page runs on for a screen past the end, so the last paragraphs can be brought to the top or middle too. Ctrl+E and Ctrl+Y scroll a row down or up and move the cursor only if it would leave the screen.
 - **Activity.** Click the message at the right of the status bar to see what Wordmill has been doing: every message with its time, the work still running (audio generation with a Stop button, the ElevenLabs connection, update checks, grammar checking, the next automatic save) and how often the window redraws. A warning dot appears there if Wordmill keeps redrawing while nothing happens.
 

@@ -109,8 +109,13 @@ impl App {
         }
         if replace_one && !matches.is_empty() {
             let i = self.find.current.min(matches.len() - 1);
-            self.manuscript_undo(self.book.clone());
-            search::replace_one(&mut self.book, &matches[i], &self.find.with.clone());
+            let id = matches[i].node;
+            if let Some(node) = self.book.find(id)
+                && node.body.get(matches[i].range.clone()) != Some(self.find.with.as_str())
+            {
+                crate::editor::history::record(&self.ctx, id, node.body.clone());
+            }
+            search::replace_one(&mut self.book, &matches[i], &self.find.with);
             self.dirty = true;
             self.find.status = "Replaced 1".into();
             // Matches shift after replacement; stay on the same index.
@@ -122,8 +127,9 @@ impl App {
             }
         }
         if replace_all && !matches.is_empty() {
-            self.manuscript_undo(self.book.clone());
-            let n = search::replace_all(&mut self.book, &self.find.query, &self.find.with.clone());
+            let n = search::replace_all(&mut self.book, &self.find.query, &self.find.with, |id, text| {
+                crate::editor::history::record(&self.ctx, id, text);
+            });
             self.dirty = true;
             self.find.status = format!("Replaced {n}");
             self.find.current = 0;

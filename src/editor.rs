@@ -1,4 +1,9 @@
 mod projection;
+pub(crate) mod history;
+
+pub(crate) fn visible_text(source: &str) -> String {
+    Projection::new(source).visible
+}
 
 use crate::format::{self, InlineStyle, ListKind, ParagraphStyle, Style};
 use crate::grammar::{self, Found, GrammarChecker};
@@ -88,6 +93,7 @@ pub struct ViEnv<'a> {
 pub fn forget_text_history(ctx: &egui::Context) {
     ctx.data_mut(|d| {
         d.remove_by_type::<TextEditState>();
+        d.remove_by_type::<history::History>();
         d.remove_by_type::<projection::UndoSnapshots>();
         d.remove_by_type::<PendingInline>();
     });
@@ -984,20 +990,24 @@ pub fn body_editor(
     {
         let state = TextEditState::load(ui.ctx(), id).unwrap_or_default();
         let mut cur = vi_cursor(state.cursor.char_range(), v.shown);
-        // vi works on the text as it's shown, without inline markup, the
-        // same text and positions as the text edit. The buffer carries its
-        // changes back into the marked-up source, and its undo snapshots
-        // bring formatting back when vi undoes to a text it has seen.
-        let source = RefCell::new(std::mem::take(&mut node.body));
-        let mut buffer = Buffer::new(&source, projection::load_history(ui.ctx(), id));
-        let mut text = buffer.projection.visible.clone();
-        // The scroll area's visible height.
+        let before_vi = node.body.clone();
+        let mut text = visible_text(&node.body);
         let view = ui.clip_rect().height();
+        v.vi.history = history::take(ui.ctx(), id);
         for k in std::mem::take(&mut v.keys) {
+            v.vi.source = Some(std::mem::take(&mut node.body));
             let effects = match v.layout.as_ref() {
                 Some((shown, g)) if *shown == text => v.vi.key(k, &mut text, &mut cur, &GalleyRows(g, view)),
                 _ => v.vi.key(k, &mut text, &mut cur, &vi::NoRows),
             };
+            let raw = v.vi.source.take().unwrap();
+            let source = RefCell::new(raw);
+            let mut buffer = Buffer::new(&source, Default::default());
+            if text != buffer.projection.visible {
+                buffer.replace_with(&text);
+                changed = true;
+            }
+            node.body = source.into_inner();
             if !effects.is_empty() {
                 ui.ctx().request_repaint();
             }
@@ -1013,21 +1023,25 @@ pub fn body_editor(
                 }
             }
         }
-        if text != buffer.projection.visible {
-            buffer.replace_with(&text);
-            changed = true;
-        }
-        let Buffer { undo, .. } = buffer;
-        projection::store_history(ui.ctx(), id, undo);
-        node.body = source.into_inner();
+        changed |= node.body != before_vi;
+        history::put(ui.ctx(), id, std::mem::take(&mut v.vi.history));
         show_vi_cursor(ui.ctx(), id, state, v, &text, cur);
         vi_moved = true;
     }
 
-    if let Some((_, cmd)) = env.fmt.take_if(|(target, _)| *target == id) {
-        changed |= apply_format(ui, id, &mut node.body, cmd);
+    let format = env.fmt.take_if(|(target, _)| *target == id);
+    if format.is_some() || (focused && ui.input(|i| i.key_pressed(Key::Tab))) {
+        let before = node.body.clone();
+        let at = history::cursor(ui.ctx(), id);
+        if let Some((_, cmd)) = format {
+            apply_format(ui, id, &mut node.body, cmd);
+        }
+        list_tab(ui, id, &mut node.body);
+        if before != node.body {
+            history::record_edit(ui.ctx(), id, before, at, false);
+            changed = true;
+        }
     }
-    changed |= list_tab(ui, id, &mut node.body);
 
     let spell = env.spell;
     let checks = Checks { spell, grammar: env.grammar };
@@ -1043,7 +1057,8 @@ pub fn body_editor(
     };
 
     let source = RefCell::new(std::mem::take(&mut node.body));
-    let mut buffer = Buffer::new(&source, projection::load_history(ui.ctx(), id));
+    let at = history::cursor(ui.ctx(), id);
+    let mut buffer = Buffer::new(&source, Default::default());
     let mut layouter = |ui: &egui::Ui, _: &dyn TextBuffer, wrap: f32| {
         let t = source.borrow();
         let hl = query.map(|q| search::find_in_text(&t, q)).unwrap_or_default();
@@ -1137,8 +1152,11 @@ pub fn body_editor(
     }
 
     let Buffer { projection, undo, .. } = buffer;
-    projection::store_history(ui.ctx(), id, undo);
     node.body = source.into_inner();
+    if let Some(before) = undo.first_source().filter(|before| *before != node.body) {
+        let typing = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_))));
+        history::record_edit(ui.ctx(), id, before, at, typing);
+    }
     let display_index = |byte| projection.visible_index(byte);
     // Checking only on save: check when a section opens, keep what was
     // found while typing, and pick up grammar answers as they arrive.
@@ -1219,6 +1237,7 @@ pub fn body_editor(
                 } else {
                     for s in suggestions {
                         if ui.button(&s).clicked() {
+                            history::record(ui.ctx(), node.id, node.body.clone());
                             node.body.replace_range(range.clone(), &s);
                             changed = true;
                             ui.close();
@@ -1248,6 +1267,7 @@ pub fn body_editor(
                 }
                 for (label, with) in &found.issue.fixes {
                     if ui.button(label).clicked() {
+                        history::record(ui.ctx(), node.id, node.body.clone());
                         node.body.replace_range(found.range.clone(), with);
                         changed = true;
                         ui.close();

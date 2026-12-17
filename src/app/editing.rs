@@ -719,6 +719,11 @@ mod tests {
         let _ = frame(&mut app, vec![], Some(FormatCmd::Bold));
         assert_eq!(app.book.roots[0].body, from_button);
         assert!(ctx.memory(|m| m.has_focus(editor)));
+        app.launcher = false;
+        app.menu_history(&ctx, true);
+        assert_eq!(app.book.roots[0].body, format!("{selected}\nThird line"));
+        app.menu_history(&ctx, false);
+        assert_eq!(app.book.roots[0].body, from_button);
 
         // Between words, the toggles wait for text without saving empty markers.
         app.book.roots[0].body = "One   two".into();

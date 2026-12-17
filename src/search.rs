@@ -133,14 +133,14 @@ pub fn replace_in_text(text: &str, q: &Query, with: &str) -> (String, usize) {
     (out, ranges.len())
 }
 
-pub fn replace_all(book: &mut Book, q: &Query, with: &str) -> usize {
+pub fn replace_all(book: &mut Book, q: &Query, with: &str, mut record: impl FnMut(NodeId, String)) -> usize {
     let ids: Vec<NodeId> = book.flatten().into_iter().map(|(id, _, _)| id).collect();
     let mut total = 0;
     for id in ids {
         if let Some(n) = book.find_mut(id) {
             let (s, c) = replace_in_text(&n.body, q, with);
             if c > 0 {
-                n.body = s;
+                if n.body != s { record(id, std::mem::replace(&mut n.body, s)); }
                 total += c;
             }
         }

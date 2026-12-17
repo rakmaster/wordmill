@@ -8,7 +8,7 @@
 //! is part of the word. Searches and `:s` match literal text, ignoring case
 //! unless the pattern has a capital letter.
 //!
-//! Undo is vi's own: one step for each command, and a whole visit to Insert
+//! The editor lends vi the active section’s history. A whole visit to Insert
 //! mode is one step.
 
 use std::collections::HashMap;
@@ -252,7 +252,6 @@ enum Kind {
     Linewise,
 }
 
-const MAX_UNDO: usize = 100;
 /// How deep macros may play other macros, so `qaq@aq` can't loop forever.
 const MAX_DEPTH: usize = 20;
 /// The largest count, even when two multiply (`3d4w`).
@@ -275,8 +274,12 @@ pub struct Vi {
     last_find: Option<(char, bool, bool)>,
     last_search: Option<(String, bool)>,
     last_ex: Option<String>,
-    undo: Vec<(String, usize)>,
-    redo: Vec<(String, usize)>,
+    pub(crate) history: crate::editor::history::History,
+    /// The marked-up counterpart of vi's visible text during an editor command.
+    pub(crate) source: Option<String>,
+    // Wait until a command actually edits the buffer. Entering and leaving
+    // Insert without typing must not destroy redo.
+    pending_snapshot: Option<usize>,
     /// The keys of the last change, for `.`.
     last_change: Vec<ViKey>,
     /// The change being typed in Insert mode.
@@ -320,8 +323,9 @@ impl Vi {
             last_find: None,
             last_search: None,
             last_ex: None,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            history: Default::default(),
+            source: None,
+            pending_snapshot: None,
             last_change: Vec::new(),
             insert_change: None,
             inserted: Vec::new(),
@@ -338,15 +342,21 @@ impl Vi {
         }
     }
 
-    /// A different section opened: start in Normal mode with a fresh undo
-    /// history. Registers, marks and macros stay.
-    pub fn reset(&mut self) {
+    /// A platform undo cancels partially entered commands, but leaves marks alone.
+    pub fn cancel_command(&mut self) {
+        self.search_op = None;
+        self.inserted.clear();
         self.mode = Mode::Normal;
         self.keys.clear();
-        self.undo.clear();
-        self.redo.clear();
+        self.history = Default::default();
+        self.source = None;
+        self.pending_snapshot = None;
         self.insert_change = None;
         self.want = None;
+    }
+
+    pub fn reset(&mut self) {
+        self.cancel_command();
         self.marks.clear();
     }
 
@@ -412,7 +422,15 @@ impl Vi {
             out.push(Effect::Message(why));
         }
         if b != before {
+            if let Some(at) = self.pending_snapshot.take()
+                && let Some(source) = &self.source
+            {
+                self.history.save(source.clone(), at);
+            }
             *text = b.iter().collect();
+        }
+        if !self.is_insert() {
+            self.pending_snapshot = None;
         }
         cur.at = c.min(b.len());
         cur.anchor = match self.mode {
@@ -1234,22 +1252,27 @@ impl Vi {
             }
             self.replay_saved = true;
         }
-        let s: String = b.iter().collect();
-        if self.undo.last().is_some_and(|(t, _)| *t == s) {
-            return;
+        if self.source.is_some() {
+            self.pending_snapshot.get_or_insert(c);
+        } else {
+            self.history.save(b.iter().collect(), c);
         }
-        self.undo.push((s, c));
-        if self.undo.len() > MAX_UNDO {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
     }
 
     fn step(&mut self, b: &mut Vec<char>, c: &mut usize, back: bool) {
-        let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
-        let Some((text, at)) = from.pop() else { return };
-        to.push((b.iter().collect(), *c));
-        *b = text.chars().collect();
+        self.pending_snapshot = None;
+        let editor = self.source.is_some();
+        let mut text = self.source.take().unwrap_or_else(|| b.iter().collect());
+        let at = self.history.step(&mut text, *c, back);
+        if editor {
+            if at.is_some() {
+                *b = crate::editor::visible_text(&text).chars().collect();
+            }
+            self.source = Some(text);
+        } else if at.is_some() {
+            *b = text.chars().collect();
+        }
+        let Some(at) = at else { return };
         *c = at.min(b.len());
         self.stale = true;
     }
