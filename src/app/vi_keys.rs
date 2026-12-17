@@ -129,6 +129,7 @@ mod tests {
         let passed = raw.events.clone();
         let mut out = ctx.run_ui(raw, |ui| {
             app.vi_effects(ui.ctx());
+            app.history_shortcuts(ui.ctx());
             app.edit_tab(ui, None);
         });
         out.textures_delta.clear();
@@ -144,6 +145,7 @@ mod tests {
         let ctx = egui::Context::default();
         let creation = eframe::CreationContext::_new_kittest(ctx.clone());
         let mut app = App::new(&creation, None, false);
+        app.launcher = false;
         app.vi_on = true;
         app.book.roots[0].body = text.into();
         let id = app.book.roots[0].id;
@@ -364,5 +366,101 @@ mod tests {
         frame(&ctx, &mut app, vec![], 3.35);
         assert!(app.focus.is_none(), "two quick ones leave");
     }
-}
 
+    #[test]
+    fn vi_shortcuts_and_menu_share_formatted_text_history() {
+        let (ctx, mut app) = focused("**café** noir");
+        let cmd = egui::Modifiers::COMMAND;
+        let text = |s: &str| vec![egui::Event::Text(s.into())];
+        let mut ctrl = egui::Modifiers::CTRL;
+        ctrl.command = !cfg!(target_os = "macos");
+        frame(&ctx, &mut app, text("x"), 0.1);
+        assert_eq!(app.book.roots[0].body, "**afé** noir");
+        frame(&ctx, &mut app, vec![key(Key::Z, cmd)], 0.2);
+        assert_eq!(app.book.roots[0].body, "**café** noir");
+        frame(&ctx, &mut app, vec![key(Key::R, ctrl)], 0.3);
+        assert_eq!(app.book.roots[0].body, "**afé** noir");
+        app.menu_history(&ctx, true);
+        assert_eq!(app.book.roots[0].body, "**café** noir");
+        frame(&ctx, &mut app, vec![key(Key::Z, cmd | egui::Modifiers::SHIFT)], 0.4);
+        assert_eq!(app.book.roots[0].body, "**afé** noir");
+        frame(&ctx, &mut app, text("u"), 0.5);
+        assert_eq!(app.book.roots[0].body, "**café** noir");
+        app.vi_on = false;
+        frame(&ctx, &mut app, text("A"), 0.6);
+        let branched = app.book.roots[0].body.clone();
+        assert_ne!(branched, "**café** noir");
+        app.menu_history(&ctx, false);
+        assert_eq!(app.book.roots[0].body, branched);
+        app.vi_on = true;
+        frame(&ctx, &mut app, text("u"), 0.7);
+        assert_eq!(app.book.roots[0].body, "**café** noir");
+    }
+
+    #[test]
+    fn history_survives_section_switches_and_leaves_outline_alone() {
+        let (ctx, mut app) = focused("first");
+        let first = app.selected.unwrap();
+        let typed = |s: &str| vec![egui::Event::Text(s.into())];
+        frame(&ctx, &mut app, typed("x"), 0.1);
+        app.apply(crate::app::OutlineAction::AddRoot);
+        let second = app.selected.unwrap();
+        let switch = |app: &mut App, id, t| {
+            app.selected = Some(id);
+            frame(&ctx, app, vec![], t);
+            ctx.memory_mut(|m| m.request_focus(editor::body_id(id)));
+            frame(&ctx, app, vec![], t + 0.01);
+        };
+        switch(&mut app, second, 0.2);
+        app.vi_on = false;
+        frame(&ctx, &mut app, typed("sec"), 0.3);
+        frame(&ctx, &mut app, typed("ond"), 0.4);
+        assert_eq!(app.book.find(second).unwrap().body, "second");
+        switch(&mut app, first, 0.5);
+        frame(&ctx, &mut app, vec![key(Key::Z, egui::Modifiers::COMMAND)], 0.6);
+        assert_eq!(app.book.find(first).unwrap().body, "first");
+        assert_eq!(app.book.find(second).unwrap().body, "second");
+        switch(&mut app, second, 0.7);
+        app.vi_on = true;
+        frame(&ctx, &mut app, typed("u"), 0.8);
+        assert_eq!(app.book.find(second).unwrap().body, "");
+        app.menu_history(&ctx, true);
+        assert_eq!(app.book.roots.len(), 2);
+        assert_eq!(app.undo.len(), 1);
+        app.menu_history(&ctx, false);
+        assert_eq!(app.book.find(second).unwrap().body, "second");
+    }
+
+    #[test]
+    fn vi_insert_groups_keys_and_new_edits_discard_redo() {
+        let (ctx, mut app) = focused("draft");
+        let text = |s: &str| vec![egui::Event::Text(s.into())];
+        frame(&ctx, &mut app, text("iNew "), 0.1);
+        frame(&ctx, &mut app, vec![key(Key::Escape, egui::Modifiers::NONE)], 0.2);
+        assert_eq!(app.book.roots[0].body, "New draft");
+        app.menu_history(&ctx, true);
+        assert_eq!(app.book.roots[0].body, "draft");
+        frame(&ctx, &mut app, text("i"), 0.21);
+        frame(&ctx, &mut app, vec![key(Key::Escape, egui::Modifiers::NONE)], 0.22);
+        app.menu_history(&ctx, false);
+        assert_eq!(app.book.roots[0].body, "New draft");
+        app.menu_history(&ctx, true);
+        frame(&ctx, &mut app, text("x"), 0.3);
+        app.menu_history(&ctx, false);
+        assert_eq!(app.book.roots[0].body, "raft");
+    }
+
+    #[test]
+    fn spelling_replacement_can_be_undone_from_vi_and_redone_from_menu() {
+        let (ctx, mut app) = focused("**teh** train");
+        let id = app.selected.unwrap();
+        app.replace_spelling(id, 2..5, "the");
+        assert_eq!(app.book.roots[0].body, "**the** train");
+        app.dirty = false;
+        frame(&ctx, &mut app, vec![egui::Event::Text("u".into())], 0.1);
+        assert_eq!(app.book.roots[0].body, "**teh** train");
+        assert!(app.dirty);
+        app.menu_history(&ctx, false);
+        assert_eq!(app.book.roots[0].body, "**the** train");
+    }
+}

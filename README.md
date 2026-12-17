@@ -128,13 +128,16 @@ To release:
 | ⌘/Ctrl+O | Open |
 | ⌘/Ctrl+S | Save |
 | ⇧⌘/Ctrl+S | Save As |
-| ⌘/Ctrl+Z | Undo outline change |
+| ⌘/Ctrl+Z | Undo text in the active editor |
+| ⇧⌘/Ctrl+Shift+Z | Redo text in the active editor |
 | ⌘/Ctrl+F | Find |
 | ⌘/Ctrl+R | Find & Replace |
 | ⌘/Ctrl+B / I / U | Bold / Italic / Underline |
 | ⇧⌘/Ctrl+N | Note to yourself |
 | ⌘, (macOS) | Settings |
 | Shift+Enter / Enter | Previous / next find match |
+
+Each manuscript section keeps its own undo and redo history while the book is open. Typing, formatting, spelling corrections, vi commands and the Edit menu use that history. Undo a multi-section replacement or spacing cleanup in each affected section. Opening another book clears the history. Use **Edit → Undo outline change** for structural edits.
 
 With **vi keys** on, the text takes vi's keys instead of typing them, except ⌘/Ctrl shortcuts. In Normal mode Ctrl+R is redo, not Find & Replace, and Ctrl+F, Ctrl+B, Ctrl+D and Ctrl+U page down and up, not Find, Bold and Underline, and Ctrl+E and Ctrl+Y scroll a row at a time (⌘ shortcuts on macOS are unaffected). Ctrl+F never opens Find while vi has the text; search with `/`. In focus mode, press Esc twice quickly to leave.
 

@@ -273,6 +273,7 @@ mod bible;
 mod connections;
 mod secrets;
 mod vi_keys;
+mod text_history;
 mod checks;
 mod header;
 mod plot;
@@ -331,6 +332,7 @@ pub struct App {
     /// Page to scroll the Format view to.
     format_jump: Option<usize>,
     format_selection: Option<page_formatting::Selection>,
+    format_history: Option<NodeId>,
     format_dragging: bool,
     format_reveal_selection: bool,
     /// First page visible in the Format view.
@@ -570,6 +572,7 @@ impl App {
             format_inspector: true,
             format_jump: None,
             format_selection: None,
+            format_history: None,
             format_dragging: false,
             format_reveal_selection: false,
             format_page: 0,
@@ -836,7 +839,9 @@ impl eframe::App for App {
                         self.go_audio(AudioPage::Review);
                     }
                     MenuAction::Quit => self.request(&ctx, Pending::Quit),
-                    MenuAction::Undo => self.undo_outline(),
+                    MenuAction::Undo => self.menu_history(&ctx, true),
+                    MenuAction::Redo => self.menu_history(&ctx, false),
+                    MenuAction::OutlineUndo => self.undo_outline(),
                     MenuAction::Find => {
                         self.find.open = true;
                         self.find.focus = true;
@@ -873,6 +878,7 @@ impl eframe::App for App {
             return;
         }
 
+        self.history_shortcuts(&ctx);
         // Shortcuts
         let key = |k: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, k)))
@@ -1010,6 +1016,12 @@ impl eframe::App for App {
                 });
                 #[cfg(not(target_os = "macos"))]
                 ui.menu_button("Edit", |ui| {
+                    for (label, back) in [("Undo", true), ("Redo", false)] {
+                        if ui.button(label).clicked() {
+                            self.menu_history(&ctx, back);
+                            ui.close();
+                        }
+                    }
                     if ui
                         .add_enabled(!self.undo.is_empty(), egui::Button::new("Undo outline change"))
                         .clicked()

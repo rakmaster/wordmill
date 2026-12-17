@@ -448,6 +448,7 @@ impl App {
                     return;
                 }
                 self.manuscript_undo(self.book.clone());
+                crate::editor::forget_text_history(&self.ctx);
                 let mut restored = (*old).clone();
                 restored.keep_ids_after(&self.book);
                 // The log records what happened, so restoring an older book
@@ -479,6 +480,7 @@ impl App {
                 let before = self.book.clone();
                 if versions::restore_section(&mut self.book, &old, id) {
                     self.manuscript_undo(before);
+                    crate::editor::history::clear(&self.ctx, id);
                     self.dirty = true;
                     self.format_cache = None;
                     self.message = format!("Restored \u{201C}{title}\u{201D} from \u{201C}{}\u{201D}. Undo puts it back.", v.label());

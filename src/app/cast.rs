@@ -58,19 +58,17 @@ impl App {
     }
 
     pub(super) fn clean_manuscript_spacing(&mut self) {
-        let before = self.book.clone();
         let mut changed = 0;
         for (id, _, _) in self.book.flatten() {
             if let Some(n) = self.book.find_mut(id) {
                 let cleaned = format::clean_manuscript(&n.body);
                 if cleaned != n.body {
-                    n.body = cleaned;
+                    editor::history::record(&self.ctx, id, std::mem::replace(&mut n.body, cleaned));
                     changed += 1;
                 }
             }
         }
         if changed > 0 {
-            self.manuscript_undo(before);
             self.dirty = true;
             self.message = format!("Cleaned spacing in {changed} sections");
         } else {

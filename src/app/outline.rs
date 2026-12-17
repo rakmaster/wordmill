@@ -144,6 +144,7 @@ impl App {
                 self.book = *before;
             }
             Undo::Manuscript(mut before) => {
+                crate::editor::forget_text_history(&self.ctx);
                 before.keep_ids_after(&self.book);
                 self.book = *before;
             }

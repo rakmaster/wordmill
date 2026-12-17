@@ -116,6 +116,12 @@ pub(super) fn hidden_markers(source: &str, spans: &[(Range<usize>, Style)]) -> V
 #[derive(Clone, Default)]
 pub(super) struct UndoSnapshots(VecDeque<(String, String)>);
 
+impl UndoSnapshots {
+    pub fn first_source(mut self) -> Option<String> {
+        self.0.pop_front().map(|(_, source)| source)
+    }
+}
+
 pub(super) struct Buffer<'a> {
     pub projection: Projection,
     source: &'a RefCell<String>,

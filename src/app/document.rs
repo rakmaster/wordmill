@@ -43,6 +43,7 @@ impl App {
         self.dirty = false;
         self.autosave.reset();
         self.undo.clear();
+        self.format_history = None;
         // Ids start at 1 in every book: nothing remembered for this book's
         // section 1 may come from the last book's.
         crate::editor::forget_text_history(&self.ctx);

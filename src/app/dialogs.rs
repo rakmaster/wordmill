@@ -6,6 +6,19 @@ use eframe::egui::{Align2, Color32, self, vec2};
 use super::App;
 
 impl App {
+    pub(super) fn replace_spelling(&mut self, id: NodeId, range: std::ops::Range<usize>, replacement: &str) {
+        let Some(node) = self.book.find_mut(id) else { return };
+        crate::editor::history::record(&self.ctx, id, node.body.clone());
+        node.body.replace_range(range.clone(), replacement);
+        self.dirty = true;
+        self.show_text();
+        self.selected = Some(id);
+        self.last_focus = Some(id);
+        self.scroll_request = Some(id);
+        self.goto = Some((id, range.start));
+        self.ctx.memory_mut(|m| m.request_focus(crate::editor::body_id(id)));
+    }
+
     pub(super) fn spelling_window(&mut self, ctx: &egui::Context) {
         let mut open = self.spell_open;
         let mut first: Option<(NodeId, std::ops::Range<usize>, String)> = None;
@@ -67,11 +80,9 @@ impl App {
         });
         self.spell_open = open;
         if let Some((id, range, word)) = first {
-            if let Some(w) = replace_with
-                && let Some(n) = self.book.find_mut(id) {
-                    n.body.replace_range(range.clone(), &w);
-                    self.dirty = true;
-                }
+            if let Some(w) = replace_with {
+                self.replace_spelling(id, range.clone(), &w);
+            }
             if ignore {
                 self.spell.add_word(&word);
             }
