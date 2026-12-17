@@ -278,6 +278,8 @@ mod checks;
 mod header;
 mod plot;
 mod questionnaire;
+#[cfg(test)]
+mod entry_undo;
 mod snowflake;
 mod timeline;
 use outline_filter::Filter;

@@ -63,7 +63,7 @@ const STEPS: [(&str, &str); 10] = [
 ];
 
 /// Which of the book's text fields a worksheet edit is for.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 enum BookText {
     Sentence,
     Paragraph,
@@ -212,7 +212,9 @@ impl App {
             card(ui, |ui| {
                 let mut name = c.name.clone();
                 if ui
-                    .add(egui::TextEdit::singleline(&mut name).hint_text("Name").font(FontId::proportional(15.0)).desired_width(f32::INFINITY))
+                    .add(egui::TextEdit::singleline(&mut name)
+                        .id(egui::Id::unique(("sf-name", c.id)))
+                        .hint_text("Name").font(FontId::proportional(15.0)).desired_width(f32::INFINITY))
                     .changed()
                 {
                     acts.push(SfAct::CharName(c.id, name));
@@ -221,7 +223,9 @@ impl App {
                     for (key, label, hint) in CHARACTER_FACTS {
                         ui.label(label);
                         let mut v = c.fact(key).to_string();
-                        if ui.add(egui::TextEdit::singleline(&mut v).hint_text(hint).desired_width(560.0)).changed() {
+                        if ui.add(egui::TextEdit::singleline(&mut v)
+                            .id(egui::Id::unique(("sf-fact", c.id, key)))
+                            .hint_text(hint).desired_width(560.0)).changed() {
                             acts.push(SfAct::CharFact(c.id, key, v));
                         }
                         ui.end_row();
@@ -247,7 +251,9 @@ impl App {
                 }
                 let mut v = c.synopsis.clone();
                 if ui
-                    .add(egui::TextEdit::multiline(&mut v).hint_text("The story as they see it").desired_rows(6).desired_width(f32::INFINITY))
+                    .add(egui::TextEdit::multiline(&mut v)
+                        .id(egui::Id::unique(("sf-synopsis", c.id)))
+                        .hint_text("The story as they see it").desired_rows(6).desired_width(f32::INFINITY))
                     .changed()
                 {
                     acts.push(SfAct::CharSynopsis(c.id, v));
@@ -299,7 +305,9 @@ impl App {
                 }
                 ui.add_sized([40.0, 20.0], egui::Label::new(egui::RichText::new(num).weak()));
                 let mut t = title;
-                if ui.add(egui::TextEdit::singleline(&mut t).hint_text("Scene").desired_width(520.0)).changed() {
+                if ui.add(egui::TextEdit::singleline(&mut t)
+                    .id(egui::Id::unique(("sf-title", id)))
+                    .hint_text("Scene").desired_width(520.0)).changed() {
                     acts.push(SfAct::SecTitle(id, t));
                 }
                 if ui.small_button("Open").clicked() {
@@ -326,7 +334,9 @@ impl App {
                 ui.label(egui::RichText::new(name).strong());
                 let mut v = synopsis;
                 if ui
-                    .add(egui::TextEdit::multiline(&mut v).hint_text("What happens, and why it matters").desired_rows(2).desired_width(f32::INFINITY))
+                    .add(egui::TextEdit::multiline(&mut v)
+                        .id(egui::Id::unique(("sf-scene", id)))
+                        .hint_text("What happens, and why it matters").desired_rows(2).desired_width(f32::INFINITY))
                     .changed()
                 {
                     acts.push(SfAct::SecSynopsis(id, v));
@@ -424,6 +434,7 @@ fn display<'a>(s: &'a str, empty: &'a str) -> &'a str {
 fn sf_text(ui: &mut egui::Ui, acts: &mut Vec<SfAct>, which: BookText, text: &str, rows: usize, hint: &str) {
     let mut v = text.to_string();
     let edit = egui::TextEdit::multiline(&mut v)
+        .id(egui::Id::unique(("sf-book", which)))
         .hint_text(hint)
         .font(FontId::new(16.0, FontFamily::Name(editor::SERIF.into())))
         .desired_rows(rows)

@@ -343,6 +343,7 @@ impl App {
             ui.label("When");
             let r = ui.add(
                 egui::TextEdit::singleline(&mut when)
+                    .id(egui::Id::unique(("moment-when", e.id)))
                     .hint_text("in your own words, such as \u{201c}Day 3, dawn\u{201d}")
                     .desired_width(f32::INFINITY),
             );
@@ -374,6 +375,7 @@ impl App {
                 let mut title = e.title.clone();
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut title)
+                        .id(egui::Id::unique(("moment-title", e.id)))
                         .hint_text("What happens")
                         .font(FontId::proportional(15.0))
                         .desired_width(f32::INFINITY),
@@ -394,7 +396,9 @@ impl App {
                 }
                 let mut note = e.text.clone();
                 if ui
-                    .add(egui::TextEdit::multiline(&mut note).hint_text("Notes").desired_rows(2).desired_width(f32::INFINITY))
+                    .add(egui::TextEdit::multiline(&mut note)
+                        .id(egui::Id::unique(("moment-note", e.id)))
+                        .hint_text("Notes").desired_rows(2).desired_width(f32::INFINITY))
                     .changed()
                 {
                     acts.push(TlAct::Note(e.id, note));

@@ -1,7 +1,7 @@
 use crate::model::CharacterQuestionnaire;
 use eframe::egui;
 
-pub(super) fn show(ui: &mut egui::Ui, answers: &mut CharacterQuestionnaire, open: bool) -> bool {
+pub(super) fn show(ui: &mut egui::Ui, id: crate::model::NodeId, answers: &mut CharacterQuestionnaire, open: bool) -> bool {
     let mut changed = false;
     ui.add_space(8.0);
     egui::CollapsingHeader::new("Questionnaire").open(open.then_some(true)).show(ui, |ui| {
@@ -32,6 +32,7 @@ pub(super) fn show(ui: &mut egui::Ui, answers: &mut CharacterQuestionnaire, open
             changed |= ui
                 .add(
                     egui::TextEdit::multiline(answer)
+                        .id(egui::Id::unique(("question", id, label)))
                         .lock_focus(true)
                         .desired_rows(3)
                         .desired_width(f32::INFINITY),
