@@ -58,8 +58,15 @@ fn kind_of(text: &str) -> Kind {
 impl Activity {
     /// Add `text` to the history, without changing the status bar.
     pub fn note(&mut self, text: impl Into<String>) {
-        let text = text.into();
+        let mut text = text.into();
         let kind = kind_of(&text);
+        // Keep details in the current status message only. File and service
+        // errors can include local paths or excerpts from a manuscript.
+        if let Some((operation, _)) = text.split_once(": ")
+            && kind_of(operation) == Kind::Error
+        {
+            text.truncate(operation.len());
+        }
         self.log.push_back(Entry { at: chrono::Local::now(), text, kind });
         while self.log.len() > LOG_LIMIT {
             self.log.pop_front();
@@ -312,5 +319,85 @@ mod tests {
         assert!(app.message.is_empty());
         assert_eq!(app.activity.footer, "Saved automatically");
         assert_eq!(app.activity.entries().filter(|e| e.text == "Saved automatically").count(), 2);
+    }
+
+    #[test]
+    fn switching_and_starting_books_clear_activity_before_the_next_frame() {
+        use crate::app::{Book, Pending};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None, false);
+        for new in [false, true] {
+            app.activity.note("Generating audio for Secret Chapter");
+            app.activity.footer = "Saved version Private Draft".into();
+            app.activity.grammar(3, 0);
+            app.message = "Save failed: /private/secret.novel".into();
+            if new {
+                app.perform(&ctx, Pending::New);
+            } else {
+                app.load_book(Book::default(), Some("/synthetic/other.novel".into()));
+            }
+            assert!(app.activity.entries().next().is_none());
+            assert!(app.activity.footer.is_empty());
+            assert!(app.message.is_empty());
+            assert!(app.activity.grammar_from.is_none());
+            app.message = "Saved new draft".into();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.activity_frame(ui.ctx()));
+            out.textures_delta.clear();
+            assert_eq!(app.activity.footer, "Saved new draft");
+            assert_eq!(app.activity.entries().next().unwrap().text, "Saved new draft");
+        }
+    }
+
+    #[test]
+    fn late_audio_cannot_affect_a_new_job_with_the_same_section_number() {
+        use crate::app::{Book, GenJob};
+        use crate::elevenlabs::Event;
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let ctx = egui::Context::default();
+        let mut app = App::new(&eframe::CreationContext::_new_kittest(ctx), None, false);
+        let section = app.book.roots[0].id;
+        let job = || GenJob {
+            section, done: 0, total: 2, cancel: Arc::new(AtomicBool::new(false)),
+            file: "chapter.mp3".into(), fingerprint: Default::default(),
+        };
+        let old = app.eleven.test_sender();
+        let first = job();
+        let cancel = first.cancel.clone();
+        app.gen_active = Some(first);
+        app.preview_wanted = Some("old voice".into());
+        old.send(Event::Progress { section, done: 1, total: 2 }).unwrap();
+        app.load_book(Book::default(), None);
+        assert!(cancel.load(Ordering::Relaxed));
+        assert!(app.gen_active.is_none());
+        assert!(app.preview_wanted.is_none());
+        assert_eq!(app.book.roots[0].id, section);
+        app.gen_active = Some(job());
+        app.gen_queue.push_back(section);
+        for event in [
+            Event::Generated { section, result: Ok(()) },
+            Event::Generated { section, result: Err("/private/secret.mp3".into()) },
+            Event::Preview { voice_id: "old voice".into(), result: Err("private error".into()) },
+        ] {
+            let _ = old.send(event);
+        }
+        app.poll_elevenlabs();
+        assert_eq!(app.gen_active.as_ref().unwrap().done, 0);
+        assert_eq!(app.gen_queue.len(), 1);
+        assert!(app.gen_errors.is_empty() && app.message.is_empty());
+        assert!(app.book.roots[0].audio.is_none() && !app.dirty);
+        app.gen_queue.clear();
+        app.eleven.test_sender().send(Event::Generated { section, result: Ok(()) }).unwrap();
+        app.poll_elevenlabs();
+        assert!(app.book.roots[0].audio.is_some() && app.dirty);
+        assert_eq!(app.message, "Audio generated");
+    }
+
+    #[test]
+    fn history_keeps_the_operation_without_raw_error_details() {
+        let mut a = Activity::default();
+        a.note("Audio generation failed: Could not save /private/secret.mp3: permission denied");
+        let entry = a.entries().next().unwrap();
+        assert_eq!(entry.kind, Kind::Error);
+        assert_eq!(entry.text, "Audio generation failed");
     }
 }

@@ -194,7 +194,7 @@ impl App {
 
     /// Apply finished background requests and keep playback state current.
     pub(super) fn poll_elevenlabs(&mut self) {
-        for ev in self.eleven.poll() {
+        for ev in self.voice_catalog.poll().into_iter().chain(self.eleven.poll()) {
             match ev {
                 Event::Voices(Ok(v)) => {
                     self.activity.note(format!("ElevenLabs connected \u{b7} {} voices", v.len()));
@@ -261,7 +261,7 @@ impl App {
         }
         self.voices_tried = true;
         self.connection = Connection::Checking;
-        self.eleven.load_voices(self.api_key.trim().to_string());
+        self.voice_catalog.load_voices(self.api_key.trim().to_string());
     }
 
     /// Play a voice's sample, downloading it first if needed. Pressing the
@@ -778,7 +778,7 @@ impl App {
         }
         match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| self.player.play(b)) {
             Ok(()) => self.playing = Some(key),
-            Err(e) => self.message = format!("Could not play {}: {e}", path.display()),
+            Err(e) => self.message = format!("Could not play section audio: {e}"),
         }
     }
 

@@ -9,7 +9,21 @@ use super::{App, Filter, History, Pending};
 
 impl App {
     pub(super) fn load_book(&mut self, book: Book, path: Option<PathBuf>) {
+        self.activity = Default::default();
+        self.message.clear();
+        // Drop the old receivers too. Cancel alone cannot recall a result already
+        // in flight, and the next book may reuse the same section numbers.
+        self.grammar = crate::grammar::GrammarChecker::new(Some(self.ctx.clone()));
+        self.grammar.set_off_rules(&self.grammar_off);
         self.cancel_generation();
+        self.gen_active = None;
+        self.eleven = crate::elevenlabs::Client::new(self.ctx.clone());
+        self.preview_wanted = None;
+        self.player.stop();
+        self.playing = None;
+        self.last_audio_export = None;
+        self.audio_cache = None;
+        self.audio_edit = None;
         self.gen_errors.clear();
         self.gen_confirm = None;
         self.spell = SpellChecker::new(&book.custom_words);

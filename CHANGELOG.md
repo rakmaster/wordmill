@@ -21,6 +21,7 @@ below when it changes.
 
 ### Fixed
 
+- **Activity starts fresh with each book.** Opening or starting a book clears the previous book’s messages and stops late audio results from changing the new book. Activity history keeps the failed operation without the detailed error message.
 - **Undo stays with the entry you edited.** Switching Plot cells or reordering Timeline moments or Snowflake entries could make Undo paste text from another entry. Each field now keeps its own history.
 - **Undoing an outline change keeps later writing.** Moving, adding or deleting a section and then undoing that change preserves edits in the other sections. If undo would remove a new or imported section you edited, Wordmill keeps it and explains why.
 - **Undo could bring back text from another book.** After opening a different book, Ctrl+Z (or `u` with vi keys) in a section could replace its text with text from the book open before, because sections in different books share numbers. Opening a book now starts every text box with no undo history.

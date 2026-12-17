@@ -416,6 +416,8 @@ pub struct App {
     audio_scroll: bool,
     /// Audio version being written: (section, printed paragraph, draft).
     audio_edit: Option<(NodeId, String, String)>,
+    // Voice discovery belongs to the account. Playback and generation belong to the open book.
+    voice_catalog: elevenlabs::Client,
     eleven: elevenlabs::Client,
     player: elevenlabs::Player,
     api_key: String,
@@ -619,6 +621,7 @@ impl App {
             audio_focus: None,
             audio_scroll: false,
             audio_edit: None,
+            voice_catalog: elevenlabs::Client::new(cc.egui_ctx.clone()),
             eleven: elevenlabs::Client::new(cc.egui_ctx.clone()),
             ctx: cc.egui_ctx.clone(),
             player: elevenlabs::Player::default(),
