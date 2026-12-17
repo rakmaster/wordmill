@@ -12,22 +12,20 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-16
+
 ### Added
 
-- **Text undo and redo by section.** Switch sections without losing your history. Edit → Undo and Redo, the platform shortcuts, and vi’s `u` and Ctrl+R share the same manuscript history, including spelling fixes and formatting. Undo outline change remains a separate command.
-
-- **vi keys: scrolling.** `zz` puts the cursor's row in the middle of the screen, `zt` at the top and `zb` at the bottom. `z.`, `z<CR>` and `z-` do the same and move to the start of the paragraph's text. With a count, as in `12zz`, they go to that paragraph first. With vi keys on, the page runs on for a screen past the end, so the last paragraphs can be brought to the top or middle too. Ctrl+E and Ctrl+Y scroll a row down or up and move the cursor only if it would leave the screen.
-- **Activity.** Click the message at the right of the status bar to see what Wordmill has been doing: every message with its time, the work still running (audio generation with a Stop button, the ElevenLabs connection, update checks, grammar checking, the next automatic save) and how often the window redraws. A warning dot appears there if Wordmill keeps redrawing while nothing happens.
+- **Undo and redo by section.** Switch sections and return to your edit history. Typing, spelling fixes and formatting share the same history across the Edit menu, keyboard shortcuts and vi’s `u` and Ctrl+R. Use **Undo outline change** for structural edits. If you replace text across several sections, undo it in each affected section.
+- **Activity.** Click the status bar message to see recent activity, background jobs and redraw rates. You can stop audio generation here. A warning dot flags repeated redraws while idle.
+- **vi scrolling.** Use `zz`, `zt` and `zb` to place the current line in the middle, at the top or at the bottom of the window. Prefix a command with a line number to jump there first. Ctrl+E and Ctrl+Y scroll by one line, moving the cursor only when it would leave the screen.
 
 ### Fixed
 
-- **Activity starts fresh with each book.** Opening or starting a book clears the previous book’s messages and stops late audio results from changing the new book. Activity history keeps the failed operation without the detailed error message.
-- **Undo stays with the entry you edited.** Switching Plot cells or reordering Timeline moments or Snowflake entries could make Undo paste text from another entry. Each field now keeps its own history.
-- **Undoing an outline change keeps later writing.** Moving, adding or deleting a section and then undoing that change preserves edits in the other sections. If undo would remove a new or imported section you edited, Wordmill keeps it and explains why.
-- **Undo could bring back text from another book.** After opening a different book, Ctrl+Z (or `u` with vi keys) in a section could replace its text with text from the book open before, because sections in different books share numbers. Opening a book now starts every text box with no undo history.
-- **A new section could undo into a deleted one's text.** After undoing an added section, the next new section reused its number and Ctrl+Z in it brought back the undone section's text. Section numbers are no longer reused.
-- **Wordmill no longer keeps the processor busy after you click a card.** Clicking a card or a Plot row, or adding a connection or secret, left the app redrawing continuously until you went back to that section in Text.
-- Less work on every redraw: the status bar counts notes with its word count, a few times a second, instead of on every frame; Find searches the book once per frame instead of twice; chapter cards count their words a few times a second; spelling and grammar underlines no longer rescan the section for each one; and vi keys no longer copy the section's text on every frame.
+- **Outline undo preserves later writing.** Undoing a move, addition or deletion keeps subsequent edits to other sections. Wordmill also protects new or imported sections you have edited and explains when undo would remove them.
+- **Undo stays in the right book and field.** Opening a book clears text history. New sections cannot inherit deleted text. Switching Plot cells or reordering Timeline and Snowflake entries no longer brings back another entry’s text.
+- **Activity starts fresh with each book.** Switching books clears previous messages and prevents late audio results from changing the new book. Activity history keeps the failed operation without storing detailed error messages.
+- **Lower idle CPU use.** Fixed continuous redraws after clicking a card or Plot row or adding a connection or secret. Wordmill also does less repeated work when counting words, searching, displaying spelling and grammar underlines, and editing with vi keys.
 
 ## [0.11.0] - 2026-12-10
 
@@ -598,7 +596,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/rakmaster/wordmill/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/rakmaster/wordmill/compare/v0.10.3...v0.11.0
 [0.10.3]: https://github.com/rakmaster/wordmill/compare/v0.10.2...v0.10.3
 [0.10.2]: https://github.com/rakmaster/wordmill/compare/v0.10.1...v0.10.2
