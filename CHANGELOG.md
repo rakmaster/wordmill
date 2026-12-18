@@ -12,6 +12,12 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-18
+
+### Added
+
+- **Optional private diagnostics.** In Settings → Updates, choose whether to send automatic reports for Rust panics and book operation failures. Reports contain only the failure category, Wordmill version and OS family. Reporting starts off and can be disabled at any time.
+
 ## [0.12.0] - 2026-12-16
 
 ### Added
@@ -596,7 +602,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/rakmaster/wordmill/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/rakmaster/wordmill/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/rakmaster/wordmill/compare/v0.10.3...v0.11.0
 [0.10.3]: https://github.com/rakmaster/wordmill/compare/v0.10.2...v0.10.3

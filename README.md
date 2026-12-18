@@ -87,6 +87,10 @@ Wordmill releases from 0.10.3 include a Windows x64 ZIP and a Linux x64 tarball 
 
 Use **Help → Getting Started** to replay the walkthrough or **Help → How-to Guides** for the [online guides](https://wordmill.app/how-to). Use **Help → Report a Problem** to open the public issue form.
 
+**Private diagnostics** are off by default. Under **Settings → Updates**, you can opt in to sending the app version, OS family and one fixed category per failure type per session (open, save, autosave, history snapshot, import, export or Rust panic). The app never includes manuscript content, filenames, API keys, raw errors, stack traces or account identifiers. Wordmill Cloud stores aggregate counts. As with any HTTPS request, the hosting provider can see connection metadata such as your IP address.
+
+A panic leaves an empty marker for the next launch. Forced termination and native crashes that bypass the Rust panic hook are outside coverage. Turning reporting off clears pending reports and stops future sends. Requests already in flight may finish. Delivery is best effort, with no retries.
+
 ## Build & Run
 
 Requires a recent stable [Rust toolchain](https://rustup.rs/).

@@ -33,6 +33,7 @@ impl App {
                 self.message = message;
             }
             Err(e) => {
+                crate::diagnostics::report(crate::diagnostics::Event::Import);
                 self.message = format!("Import failed: {e}");
                 self.launcher_error = self.message.clone();
             }
@@ -51,7 +52,10 @@ impl App {
         {
             self.message = match std::fs::write(&p, text) {
                 Ok(()) => "Exported".into(),
-                Err(e) => format!("Export failed: {e}"),
+                Err(e) => {
+                    crate::diagnostics::report(crate::diagnostics::Event::Export);
+                    format!("Export failed: {e}")
+                }
             };
         }
     }
@@ -117,7 +121,10 @@ impl App {
         {
             self.message = match write(&self.book, &p) {
                 Ok(()) => format!("Exported {}", p.file_name().unwrap_or_default().to_string_lossy()),
-                Err(e) => format!("{kind} export failed: {e}"),
+                Err(e) => {
+                    crate::diagnostics::report(crate::diagnostics::Event::Export);
+                    format!("{kind} export failed: {e}")
+                }
             };
         }
     }

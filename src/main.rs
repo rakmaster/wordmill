@@ -1,3 +1,4 @@
+mod diagnostics;
 mod app;
 mod audio;
 mod autosave;
@@ -54,6 +55,7 @@ fn window_icon() -> eframe::egui::IconData {
 
 fn main() -> eframe::Result {
     let shots = shots::from_args();
+    if shots.is_none() { diagnostics::init(); }
     // A see-through window has to be asked for when it opens, so the opacity
     // setting is read here; changing it from solid takes a restart.
     let transparent = shots.is_none() && settings::Settings::load().opacity < 1.0;
