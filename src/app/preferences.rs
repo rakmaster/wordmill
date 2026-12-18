@@ -262,6 +262,13 @@ impl App {
             Topic::Updates => {
                 self.update_check.show(ui);
                 ui.separator();
+                let mut enabled = crate::diagnostics::enabled();
+                if ui.checkbox(&mut enabled, "Automatically send private crash and error reports").changed()
+                    && crate::diagnostics::consent(enabled).is_err() {
+                    self.message = "Could not change diagnostics. Check folder permissions.".into();
+                }
+                ui.weak("Wordmill Cloud shares counts by category, app version and OS family in a private GitHub tracker. Panic reports go on next launch. No manuscript text, filenames, API keys or error messages are sent.");
+                ui.separator();
                 if ui.button("Report a Problem").clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(reporting::report_url()));
                 }

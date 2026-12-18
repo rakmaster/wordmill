@@ -156,6 +156,7 @@ impl App {
                 }
                 Ok(None) => "",
                 Err(e) => {
+                    crate::diagnostics::report(crate::diagnostics::Event::History);
                     self.history.error = e;
                     " \u{b7} couldn\u{2019}t keep a version (see History)"
                 }
@@ -176,12 +177,14 @@ impl App {
                 true
             }
             Err(e) if automatic => {
+                crate::diagnostics::report(crate::diagnostics::Event::Autosave);
                 self.message = format!(
                     "Couldn\u{2019}t save automatically: {e}. Your changes are still here; use Save to try again."
                 );
                 false
             }
             Err(e) => {
+                crate::diagnostics::report(crate::diagnostics::Event::Save);
                 self.message = format!("Save failed: {e}");
                 false
             }
@@ -192,7 +195,7 @@ impl App {
     /// so saving asks for a new file instead of overwriting it and dropping
     /// whatever this version doesn't understand.
     pub(super) fn read_book(&mut self, path: &std::path::Path) -> Result<(), String> {
-        let (book, newer) = crate::model::read_book_file(path)?;
+        let (book, newer) = crate::model::read_book_file(path).inspect_err(|_| crate::diagnostics::report(crate::diagnostics::Event::Open))?;
         self.load_book(book, Some(path.to_path_buf()));
         if newer {
             self.path = None;
