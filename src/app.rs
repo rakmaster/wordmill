@@ -397,6 +397,7 @@ pub struct App {
     import_text: String,
     import_mode: ImportMode,
     settings_open: bool,
+    cloud: crate::cloud::Cloud,
     update_check: updates::Check,
     /// Messages, running work and redraw counts, for the status bar.
     activity: activity::Activity,
@@ -616,6 +617,7 @@ impl App {
             import_text: String::new(),
             import_mode: ImportMode::Combined,
             settings_open: false,
+            cloud: Default::default(),
             update_check: updates::Check::default(),
             activity: activity::Activity::default(),
             audio_cache: None,
@@ -810,6 +812,7 @@ impl eframe::App for App {
             crate::theme::apply(&ctx, look.0, look.1);
             self.look_applied = look;
         }
+        if self.shots.is_none() { self.cloud.tick(&ctx); }
         self.activity_frame(&ctx);
         self.drive_shots(&ctx);
         self.vi_effects(&ctx);

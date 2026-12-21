@@ -259,6 +259,7 @@ impl App {
                 help::tip(ui, self.contextual_help, "audio", "Connect ElevenLabs with your API key to choose voices and generate audio.");
                 self.audio_service_ui(ui);
             }
+            Topic::Cloud => self.cloud.show(ui),
             Topic::Updates => {
                 self.update_check.show(ui);
                 ui.separator();

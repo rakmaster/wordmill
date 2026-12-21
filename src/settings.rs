@@ -90,12 +90,13 @@ pub enum Topic {
     Manuscripts,
     Export,
     AudioService,
+    Cloud,
     Updates,
 }
 
 impl Topic {
-    pub const ALL: [Topic; 7] =
-        [Topic::Editor, Topic::Grammar, Topic::Appearance, Topic::Manuscripts, Topic::Export, Topic::AudioService, Topic::Updates];
+    pub const ALL: [Topic; 8] =
+        [Topic::Editor, Topic::Grammar, Topic::Appearance, Topic::Manuscripts, Topic::Export, Topic::AudioService, Topic::Cloud, Topic::Updates];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -105,6 +106,7 @@ impl Topic {
             Topic::Manuscripts => "Manuscripts",
             Topic::Export => "Export",
             Topic::AudioService => "Audio service",
+            Topic::Cloud => "Wordmill Cloud",
             Topic::Updates => "Updates",
         }
     }
@@ -118,6 +120,7 @@ impl Topic {
             Topic::Manuscripts => "contact title page legal name pen name address phone email word odt agent",
             Topic::Export => "pdf page size trim print letter a4 chapters right-hand",
             Topic::AudioService => "audio elevenlabs api key voices connection audiobook",
+            Topic::Cloud => "wordmill cloud sign in subscription workspace backup provenance billing",
             Topic::Updates => "version update download latest help support bug report privacy crash error diagnostics",
         }
     }
