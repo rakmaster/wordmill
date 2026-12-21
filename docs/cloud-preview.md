@@ -52,7 +52,15 @@ Save before pausing. Recording resumes automatically for an enabled book at the 
 
 This preview saves a private encrypted journal in the local Wordmill configuration folder, limited to 16 MiB per history. A random ID goes in the book. The journal contains counts, revision relationships and a body fingerprint, without manuscript or clipboard text. Its separate key lives in the system credential store. Without a successful Cloud backup, losing the device key can lose the history. Recording errors leave manuscript saves available.
 
-This is local OMP H1 capture. Independent witness receipts, session reports and portable publisher packages are separate steps. No evidence is sent or shared.
+## Optional writing sessions (OMP S1)
+
+With provenance enabled, check **Record writing sessions for this book (OMP S1)** under **Settings → Wordmill Cloud → Writing provenance**. It starts off. Turn it off to keep recording revisions without adding session dates. Earlier summaries remain in the encrypted journal. This choice is local to this workspace, device, book and path. A restored copy requires fresh consent.
+
+Type or paste into the manuscript and save. Expand **Review recorded activity**, then a month and a UTC date. The review lists sessions, session editing minutes and revisions. It also shows additions and removals by source for dated revisions. Coverage counts revisions. Earlier or undated work stays unassigned.
+
+Each UTC minute with a recorded body edit counts once per session, even across multiple saves. Reading, focusing the editor, idle time and saving alone add no minutes. A new session starts after at least 15 minutes without edits, at UTC midnight, after a gap, after pausing or when reopening the book. A detected clock discontinuity leaves affected edits undated. Dates come from this computer. Exact edit times are discarded after aggregation.
+
+Cloud recovery copies and saved versions include captured activity inside the encrypted history. Use an S1-capable build to restore those copies. The app does not send session data to a witness or publisher. Independent receipts and portable publisher packages are separate steps.
 
 
 ## Recovering writing history with a Cloud backup

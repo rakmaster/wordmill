@@ -1,4 +1,5 @@
-//! Private, device-local OMP H1 revision journal. No witness or export here.
+//! Encrypted OMP H1 revisions and optional S1 activity.
+mod activity;
 use crate::{
     model::{Book, Node, NodeId},
     vault,
@@ -127,6 +128,8 @@ struct Journal {
     revisions: Vec<Revision>,
     fingerprint: String,
     paused: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sessions: Vec<activity::Row>,
 }
 impl Journal {
     fn baseline(b: &Bodies) -> Result<Self> {
@@ -140,6 +143,7 @@ impl Journal {
             }],
             fingerprint: fingerprint(b),
             paused: false,
+            sessions: vec![],
         })
     }
     fn append(&mut self, b: &Bodies, events: Vec<Edit>) -> Result<()> {
@@ -217,7 +221,7 @@ impl Journal {
                 return Err(BAD_HISTORY);
             }
         }
-        Ok(())
+        self.validate_sessions()
     }
     fn encode(&self) -> Result<Zeroizing<Vec<u8>>> {
         let bytes = Zeroizing::new(serde_json::to_vec(self).map_err(|_| STORAGE)?);
@@ -278,7 +282,9 @@ fn snapshot_at(
         .filter(|s| s.file == file);
     let mut j = if let Some(s) = active {
         let mut j = s.journal.clone();
-        j.append(&s.current, s.pending.clone())?;
+        s.capture
+            .clone()
+            .flush(&mut j, &s.current, &mut s.pending.clone())?;
         j
     } else {
         if !file.try_exists().map_err(|_| STORAGE)? {
@@ -400,6 +406,7 @@ struct Session {
     journal: Journal,
     current: Bodies,
     pending: Vec<Edit>,
+    capture: activity::Capture,
 }
 impl Session {
     fn start(file: PathBuf, book: &Book) -> Result<Self> {
@@ -432,14 +439,17 @@ impl Session {
             Journal::baseline(&current)?
         };
         let write = !exists || journal.resume(&current)?;
-        let session = Self {
+        let mut session = Self {
             file,
             key,
             journal,
             current,
             pending: vec![],
+            capture: Default::default(),
             _lock: lock,
         };
+        session.capture.enabled =
+            fs::read(session.file.with_extension("s1")).is_ok_and(|v| v == b"1");
         if write {
             session.persist()?
         }
@@ -458,16 +468,18 @@ impl Session {
         let actual = bodies(book);
         // Never infer typing from unobserved changes (imports, bulk edits, restores).
         let mismatch = fingerprint(&actual) != fingerprint(&self.current);
-        if self.pending.is_empty() && !mismatch {
+        if self.pending.is_empty() && !self.capture.staged && !mismatch {
             return Ok(());
         }
-        self.journal
-            .append(&self.current, std::mem::take(&mut self.pending))?;
+        self.flush_edits()?;
         if mismatch {
+            self.break_stream();
             self.journal.append(&actual, vec![Edit::gap()])?
         }
         self.current = actual;
-        self.persist()
+        self.persist()?;
+        self.capture.staged = false;
+        Ok(())
     }
 }
 
@@ -496,11 +508,10 @@ impl Recorder {
         if self.file == file {
             return;
         }
-        if let Some(mut session) = self.session.take() {
-            session.journal.paused = true;
-            if let Err(e) = session.persist() {
-                self.error = Some(e)
-            }
+        if let Some(mut session) = self.session.take()
+            && let Err(e) = session.pause()
+        {
+            self.error = Some(e)
         }
         self.file = file;
         if let Some(f) = &self.file {
@@ -554,12 +565,16 @@ impl Recorder {
                 added += edit.added.unwrap_or(0);
             }
         }
-        if added + removed > 0 {
-            s.pending.push(Edit {
+        if added + removed > 0
+            && let Err(e) = s.record(Edit {
                 kind: "restored".into(),
                 added: Some(added),
                 removed: Some(removed),
-            });
+            })
+        {
+            self.error = Some(e);
+            self.session = None;
+            return;
         }
         s.current = next;
     }
@@ -574,8 +589,12 @@ impl Recorder {
             return;
         }
         if let Some(edit) = ui.input(|i| change(previous, &after, &i.events)) {
-            session.pending.push(edit);
-            *previous = after;
+            if let Err(e) = session.record(edit) {
+                self.error = Some(e);
+                self.session = None;
+                return;
+            }
+            session.current.insert(node.id, after);
         }
     }
     pub fn saved(&mut self, book: &Book) {
@@ -614,6 +633,7 @@ impl Recorder {
                 journal: Journal::baseline(&current).unwrap(),
                 current,
                 pending: vec![],
+                capture: Default::default(),
             }),
             ..Default::default()
         }
@@ -629,9 +649,13 @@ impl Recorder {
             .collect()
     }
     pub fn status(&self, ui: &mut egui::Ui) {
-        if self.session.is_some() {
-            ui.label("Recording locally")
-                .on_hover_text("Writing provenance · Settings → Wordmill Cloud");
+        if let Some(s) = &self.session {
+            ui.label(if s.capture.enabled {
+                "Recording locally · S1"
+            } else {
+                "Recording locally"
+            })
+            .on_hover_text("Writing provenance · Settings → Wordmill Cloud");
         } else if let Some(e) = self.error {
             ui.label("Recording paused").on_hover_text(e);
         }
@@ -651,7 +675,10 @@ impl Recorder {
             ui.label("Save your book before enabling recording.");
             return;
         };
-        if let Some(s) = &self.session {
+        if let Some(s) = &mut self.session {
+            if let Err(e) = s.activity_ui(ui) {
+                self.error = Some(e);
+            }
             let gaps = s
                 .journal
                 .revisions
@@ -660,7 +687,7 @@ impl Recorder {
                 .filter(|e| e.kind == "gap")
                 .count();
             ui.label(format!(
-                "Recording locally · {} saved revisions · {gaps} gaps · {} edits awaiting save",
+                "Recording locally · {} recorded revisions · {gaps} gaps · {} edits awaiting save",
                 s.journal.revisions.len() - 1,
                 s.pending.len()
             ));
@@ -669,20 +696,19 @@ impl Recorder {
                 *counts.entry(event.kind.as_str()).or_insert(0usize) += event.added.unwrap_or(0);
             }
             ui.label(format!(
-                "Saved character additions · {} typed · {} pasted · {} other input · {} restored",
+                "Recorded character additions · {} typed · {} pasted · {} other input · {} restored",
                 counts.get("typed").unwrap_or(&0),
                 counts.get("pasted").unwrap_or(&0),
                 counts.get("unknown").unwrap_or(&0),
                 counts.get("restored").unwrap_or(&0)
             ));
             ui.weak("These counts include edits later removed. Existing text is excluded. A gap marks changes outside recording. This history has no independent timestamps yet.");
-            ui.label("Save the book before pausing to keep pending edits. Resuming marks a gap.");
+            ui.label("Save the book before pausing. Resuming marks a gap and begins a new session with the next edit.");
             if ui.button("Pause recording").clicked() {
                 if fs::remove_file(s.file.with_extension("on")).is_err() {
                     self.error = Some(STORAGE);
                 } else if let Some(mut s) = self.session.take() {
-                    s.journal.paused = true;
-                    self.error = s.persist().err();
+                    self.error = s.pause().err();
                 }
             }
         } else {
@@ -781,6 +807,7 @@ mod tests {
             journal: Journal::baseline(&current).unwrap(),
             current,
             pending: vec![],
+            capture: Default::default(),
         };
         for (text, input) in [
             ("!", Event::Text("!".into())),
@@ -836,8 +863,9 @@ mod tests {
         assert_eq!(saved_j.revisions.len(), 1);
         book.roots[0].body.push('!');
         s.current = bodies(&book);
-        s.pending
-            .push(change("before", "before!", &[Event::Text("!".into())]).unwrap());
+        s.capture.enabled = true;
+        s.record(change("before", "before!", &[Event::Text("!".into())]).unwrap())
+            .unwrap();
         let manual = snapshot_at(&file, &book, Some(&recorder), || panic!())
             .unwrap()
             .unwrap();
@@ -889,6 +917,8 @@ mod tests {
         assert_ne!(&*key, &fresh);
         let mut j = Journal::read(&new_file, &fresh).unwrap();
         assert!(j.paused);
+        assert_eq!(j.sessions.len(), 1);
+        assert!(!new_file.with_extension("s1").exists());
         assert_eq!(j.history, saved_j.history);
         assert_eq!(j.revisions[0].id, saved_j.revisions[0].id);
         assert_eq!(j.revisions[1].events[0].kind, "typed");
