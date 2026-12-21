@@ -137,6 +137,18 @@ fn callback(line: &str, state: &str) -> Option<String> {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
     .then(|| code.to_owned())
 }
+// The browser callback precedes token exchange. Keep it static and offline.
+fn write_return_page(out: &mut impl Write) -> std::io::Result<()> {
+    let icon = base64::engine::general_purpose::STANDARD
+        .encode(include_bytes!("../assets/icon/Wordmill.png"));
+    let page = include_str!("cloud-return.html").replace("{{icon}}", &icon);
+    write!(out, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+        Content-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
+        X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; \
+        img-src data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'\r\n\
+        Connection: close\r\n\r\n", page.len())?;
+    out.write_all(page.as_bytes())
+}
 fn authorize(state: String, cancel: Receiver<()>) -> Result<Value> {
     authorize_in(state, Some(cancel), |url| {
         webbrowser::open(url).map_err(|_| "Open your default browser and try again.")
@@ -182,7 +194,7 @@ fn authorize_in(
                 {
                     continue;
                 }
-                let _=client.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nReturn to Wordmill to check sign-in. You can close this tab.");
+                let _ = write_return_page(&mut client);
                 return Ok(
                     json!({"action":"exchange","code":code,"verifier":verifier,"port":port}),
                 );
@@ -529,6 +541,20 @@ impl Cloud {
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    #[test]
+    fn return_page_is_self_contained() {
+        let mut response = Vec::new();
+        write_return_page(&mut response).unwrap();
+        let response = String::from_utf8(response).unwrap();
+        let (headers, html) = response.split_once("\r\n\r\n").unwrap();
+        assert!(headers.contains(&format!("Content-Length: {}", html.len())));
+        assert!(headers.contains("Cache-Control: no-store"));
+        assert!(headers.contains("default-src 'none'"));
+        assert!(html.contains("Return to Wordmill"));
+        assert!(html.contains("data:image/png;base64,iVBOR"));
+        assert!(!html.contains("{{icon}}") && !html.contains("https://"));
+    }
+
     #[test]
     fn callback_requires_one_matching_state_and_code() {
         let code = "a".repeat(43);
