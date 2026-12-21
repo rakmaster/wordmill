@@ -94,7 +94,7 @@ impl App {
             let name = std::mem::take(&mut self.history.new_name);
             if let Some(v) = self.save_version(&name) {
                 self.message = format!("Saved version \u{201C}{}\u{201D}", v.label());
-                match self.backups.save_version(self.cloud.backup_session(), self.path.as_deref(), &self.book) {
+                match self.backups.save_version(self.cloud.backup_session(), self.path.as_deref(), &self.book, &self.recorder) {
                     Ok(true) => self.message.push_str(" · encrypted version queued for Cloud"),
                     Ok(false) => self.message.push_str(" · local only"),
                     Err(e) => self.history.error = format!("Saved locally. Cloud version was not queued. {e}"),

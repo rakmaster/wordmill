@@ -220,7 +220,7 @@ fn decrypt(archive: &[u8], code: &str) -> Result<Secret> {
     }
     Ok(plain)
 }
-fn write_new(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_new(path: &Path, data: &[u8]) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or(IO)?).map_err(|_| IO)?;
     tmp.write_all(data).map_err(|_| IO)?;
     tmp.as_file().sync_all().map_err(|_| IO)?;
@@ -243,15 +243,47 @@ fn binding(project: &str, object: &str) -> Result<Vec<u8>> {
         .map(|i| u8::from_str_radix(&ids[i..i + 2], 16).map_err(|_| INVALID))
         .collect()
 }
+// Only the encrypted payload changes. Older book-only objects remain readable.
+const BUNDLE: &[u8] = b"WMPH\x01";
+fn payload(book: &crate::model::Book, history: Option<&[u8]>) -> Result<Secret> {
+    let mut data = Z::new(Vec::new());
+    if let Some(bytes) = history {
+        data.extend_from_slice(BUNDLE);
+        data.extend_from_slice(
+            &u32::try_from(bytes.len())
+                .map_err(|_| FAILED)?
+                .to_be_bytes(),
+        );
+        data.extend_from_slice(bytes);
+    }
+    serde_json::to_writer(&mut *data, book).map_err(|_| FAILED)?;
+    Ok(data)
+}
+fn unpack(data: &[u8]) -> Result<(&[u8], Option<&[u8]>)> {
+    let Some(rest) = data.strip_prefix(BUNDLE) else {
+        return Ok((data, None));
+    };
+    let (size, rest) = rest.split_at_checked(4).ok_or(INVALID)?;
+    let n = u32::from_be_bytes(size.try_into().map_err(|_| INVALID)?) as usize;
+    if n == 0 || n > 16 * 1024 * 1024 {
+        return Err(INVALID);
+    }
+    let (history, book) = rest.split_at_checked(n).ok_or(INVALID)?;
+    if book.is_empty() {
+        return Err(INVALID);
+    }
+    Ok((book, Some(history)))
+}
 pub(crate) fn cloud_snapshot(
     scope: &str,
     project: &str,
     object: &str,
     book: &crate::model::Book,
+    history: Option<&[u8]>,
 ) -> Result<Vec<u8>> {
     let vault =
         Vault::load(scope)?.ok_or("Set up a recovery key with Save encrypted backup first.")?;
-    let data = Z::new(serde_json::to_vec(book).map_err(|_| FAILED)?);
+    let data = payload(book, history)?;
     vault.encrypt_bound(&data, &binding(project, object)?)
 }
 pub(crate) fn bound(data: &[u8], scope: &str, project: &str, object: &str) -> Result<()> {
@@ -271,9 +303,32 @@ pub(crate) fn cloud_restore(
     object: &str,
     code: &str,
     out: &Path,
-) -> Result<()> {
+) -> Result<bool> {
     bound(data, scope, project, object)?;
-    restore_bytes(data, out, code)
+    let plain = decrypt(data, code)?;
+    restore_payload(&plain, out, |book, history| {
+        crate::provenance::recover(scope, out, book, history)
+    })
+}
+fn restore_payload(
+    plain: &[u8],
+    out: &Path,
+    recover: impl FnOnce(&mut crate::model::Book, &[u8]) -> Result<()>,
+) -> Result<bool> {
+    let (raw, history) = unpack(plain)?;
+    let (mut book, newer) =
+        crate::model::parse_book(std::str::from_utf8(raw).map_err(|_| INVALID)?)
+            .map_err(|_| INVALID)?;
+    if let Some(history) = history {
+        if newer {
+            return Err("Update Wordmill before restoring this book.");
+        }
+        recover(&mut book, history)?;
+        Ok(true)
+    } else {
+        write_new(out, raw)?;
+        Ok(false)
+    }
 }
 pub(crate) fn ready(scope: &str) -> Result<bool> {
     Ok(Vault::load(scope)?.is_some())
@@ -517,6 +572,23 @@ pub(crate) fn secret_field(ui: &mut egui::Ui, code: &mut Z<String>) {
 }
 
 #[cfg(test)]
+pub(crate) fn round_trip_history(
+    book: &crate::model::Book,
+    history: &[u8],
+    out: &Path,
+    recover: impl FnOnce(&mut crate::model::Book, &[u8]) -> Result<()>,
+) -> Result<bool> {
+    let scope = scope("author", "workspace");
+    let project = new_id()?;
+    let object = new_id()?;
+    let code = generate()?;
+    let encrypted = Vault::create(&scope, &code)?
+        .encrypt_bound(&payload(book, Some(history))?, &binding(&project, &object)?)?;
+    bound(&encrypted, &scope, &project, &object)?;
+    restore_payload(&decrypt(&encrypted, &code)?, out, recover)
+}
+
+#[cfg(test)]
 pub(crate) fn sample_archive(scope: &str, book: &str, id: &str) -> (Z<String>, Vec<u8>) {
     let code = generate().unwrap();
     let vault = Vault::create(scope, &code).unwrap();
@@ -540,6 +612,31 @@ mod tests {
         let bytes = serde_json::to_vec(&book).unwrap();
         let a = v.encrypt(&bytes).unwrap();
         (code, bytes, a)
+    }
+    #[test]
+    fn encrypted_bundle_requires_recovery_key_and_original_object() {
+        let scope = scope("test", "workspace");
+        let project = new_id().unwrap();
+        let object = new_id().unwrap();
+        let code = generate().unwrap();
+        let vault = Vault::create(&scope, &code).unwrap();
+        let book = crate::model::Book::default();
+        let history = b"private history example";
+        let body = payload(&book, Some(history)).unwrap();
+        let mut encrypted = vault
+            .encrypt_bound(&body, &binding(&project, &object).unwrap())
+            .unwrap();
+        assert!(!encrypted.windows(history.len()).any(|w| w == history));
+        assert!(bound(&encrypted, &scope, &project, &new_id().unwrap()).is_err());
+        assert!(decrypt(&encrypted, &generate().unwrap()).is_err());
+        let data = decrypt(&encrypted, &code).unwrap();
+        let (raw, h) = unpack(&data).unwrap();
+        assert_eq!(h, Some(history.as_slice()));
+        assert_eq!(raw, serde_json::to_vec(&book).unwrap());
+        assert!(unpack(&body[..BUNDLE.len() + 5]).is_err());
+        assert!(unpack(raw).unwrap().1.is_none());
+        *encrypted.last_mut().unwrap() ^= 1;
+        assert!(decrypt(&encrypted, &code).is_err());
     }
     #[test]
     fn credential_round_trip_is_scoped_and_refuses_replacement() {

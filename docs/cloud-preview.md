@@ -13,7 +13,7 @@ Use **Sign out of Cloud** to disconnect this installation. If this computer is u
 3. Choose **Save encrypted backup** again and pick a new filename. Wordmill saves a local `.wmbak` snapshot. The preview supports up to 64 MiB of serialized book data. The original book, autosaves and local history remain unchanged and readable.
 4. Test **Restore a copy with a recovery key** with the saved key before relying on a backup. Select a private location and a new filename. Open the resulting unencrypted `.novel` copy to verify the contents. Restore works while signed out and after a subscription ends.
 
-The snapshot includes current manuscript content, notes and embedded assets. It excludes version history, external files and app preferences. This preview does not upload, schedule backups or synchronize keys between devices. Keep existing backup routines in place.
+The snapshot includes current manuscript content, notes and embedded assets. A local .wmbak excludes writing provenance, version history, external files and app preferences. Making this file does not enable Cloud uploads or synchronize keys between devices. Keep existing backup routines in place.
 
 **Anyone with the key and file can read the book.** Avoid screen sharing during setup. Wordmill does not save the recovery key for later display. Each workspace uses a separate key on each installation with an independent credential store. Keep previous keys when switching computers or resetting the store. Signing out leaves the local backup key in the OS credential store. Google account recovery cannot unlock these files. Keep the source book if you lose a key.
 
@@ -50,6 +50,15 @@ The initial body text forms a baseline. Type a sentence, paste another, then sav
 
 Save before pausing. Recording resumes automatically for an enabled book at the same path on the same device when the selected workspace has valid signed coverage. A pause, detected loss of access or unobserved change can create a gap. Moving or copying the file requires separate activation and starts a separate history at the new location.
 
-This preview saves a private encrypted journal in the local Wordmill configuration folder, limited to 16 MiB per history. A random ID goes in the book. The journal contains counts, revision relationships and a body fingerprint, without manuscript or clipboard text. Its separate key lives in the system credential store. Cloud backups do not yet include the journal. Losing the key or this device can lose the history. Recording errors leave manuscript saves available.
+This preview saves a private encrypted journal in the local Wordmill configuration folder, limited to 16 MiB per history. A random ID goes in the book. The journal contains counts, revision relationships and a body fingerprint, without manuscript or clipboard text. Its separate key lives in the system credential store. Without a successful Cloud backup, losing the device key can lose the history. Recording errors leave manuscript saves available.
 
 This is local OMP H1 capture. Independent witness receipts, session reports and portable publisher packages are separate steps. No evidence is sent or shared.
+
+
+## Recovering writing history with a Cloud backup
+
+Enable backups and recording separately for the same saved book in the same workspace. Cloud copies include the matching journal, including its earlier revisions when recording is paused. A rolling copy uses saved data. **Versions → Save version** also includes pending edits in that version without changing the working journal. A snapshot records a gap if changes happened during a pause. Backups never pull history from another workspace, path or installation.
+
+Restore the selected copy to a new private location using the recovery key from the original installation. Keep the destination credential store unlocked. Wordmill verifies the revision chain and manuscript body, saves the journal encrypted with a fresh device key and writes the readable book last. The recovery message confirms whether writing history was restored. The original device key is unnecessary. Neither backups nor recording start automatically. Open the restored book under the same workspace and enable recording to continue its history after a gap. Enable backups separately and set up a recovery key on the new device.
+
+Older book-only copies remain readable. Use a build that supports writing history for newer combined snapshots. The existing encrypted envelope covers a versioned payload (WMPH, byte 1, big-endian u32 journal byte length, journal JSON, book JSON). No separate journal object, key or history metadata goes to the service. The 64 MiB uncompressed snapshot limit covers both together. The shared sandbox storage cap and retention rules still apply. If an enrolled journal cannot be verified, resolve the error and retry before relying on a new copy.

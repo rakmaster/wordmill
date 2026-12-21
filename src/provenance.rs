@@ -57,7 +57,8 @@ fn fingerprint(b: &Bodies) -> String {
     B64.encode(h.finish())
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Clone, Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 struct Edit {
     kind: String,
     added: Option<usize>,
@@ -111,14 +112,16 @@ fn change(before: &str, after: &str, input: &[Event]) -> Option<Edit> {
         removed: Some(removed),
     })
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Revision {
     id: String,
     parents: Vec<String>,
     length: usize,
     events: Vec<Edit>,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Journal {
     history: String,
     revisions: Vec<Revision>,
@@ -162,6 +165,234 @@ impl Journal {
         Ok(false)
     }
 }
+const BAD_HISTORY: &str =
+    "Backup history does not match the book or could not be verified. Save and retry.";
+fn valid_id(value: &str) -> bool {
+    value.len() == 22 && B64.decode(value).is_ok_and(|v| v.len() == 16)
+}
+impl Journal {
+    fn validate(&self) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        let mut length = 0usize;
+        if !valid_id(&self.history) || self.revisions.is_empty() {
+            return Err(BAD_HISTORY);
+        }
+        for (i, r) in self.revisions.iter().enumerate() {
+            if !valid_id(&r.id) || !seen.insert(&r.id) || r.length > 64 * 1024 * 1024 {
+                return Err(BAD_HISTORY);
+            }
+            if i == 0 {
+                if !r.parents.is_empty() || !r.events.is_empty() {
+                    return Err(BAD_HISTORY);
+                }
+                length = r.length;
+                continue;
+            }
+            if r.parents.as_slice() != std::slice::from_ref(&self.revisions[i - 1].id)
+                || r.events.is_empty()
+            {
+                return Err(BAD_HISTORY);
+            }
+            for e in &r.events {
+                match (e.kind.as_str(), e.added, e.removed) {
+                    ("gap", None, None) if r.events.len() == 1 => length = r.length,
+                    (kind, Some(a), Some(d))
+                        if match kind {
+                            "typed" | "pasted" | "unknown" => a > 0,
+                            "deleted" => a == 0 && d > 0,
+                            "restored" => a > 0 || d > 0,
+                            _ => false,
+                        } =>
+                    {
+                        length = length
+                            .checked_sub(d)
+                            .and_then(|n| n.checked_add(a))
+                            .filter(|n| *n <= 9_007_199_254_740_991u64 as usize)
+                            .ok_or(BAD_HISTORY)?
+                    }
+                    _ => return Err(BAD_HISTORY),
+                }
+            }
+            if length != r.length {
+                return Err(BAD_HISTORY);
+            }
+        }
+        Ok(())
+    }
+    fn encode(&self) -> Result<Zeroizing<Vec<u8>>> {
+        let bytes = Zeroizing::new(serde_json::to_vec(self).map_err(|_| STORAGE)?);
+        if bytes.len() + 28 > LIMIT {
+            return Err("Local history reached its 16 MiB preview limit.");
+        }
+        Ok(bytes)
+    }
+    fn read(file: &Path, key: &[u8]) -> Result<Self> {
+        if fs::metadata(file).map_err(|_| STORAGE)?.len() > LIMIT as u64 {
+            return Err(INVALID);
+        }
+        let sealed = fs::read(file).map_err(|_| STORAGE)?;
+        let bytes = vault::open(
+            key,
+            file.file_name().ok_or(STORAGE)?.as_encoded_bytes(),
+            &sealed,
+        )
+        .map_err(|_| INVALID)?;
+        let j: Self = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
+        j.validate()?;
+        Ok(j)
+    }
+}
+
+pub(crate) struct Snapshot {
+    pub bytes: Zeroizing<Vec<u8>>,
+    // Source revision, before any snapshot-only gap. Rechecking a paused
+    // journal must not create a new upload for unchanged manuscript bytes.
+    pub source_head: String,
+}
+
+// Automatic backups read the committed journal. Explicit versions freeze pending
+// edits on a private branch, without advancing or draining the working history.
+pub(crate) fn snapshot(
+    scope: &str,
+    path: &Path,
+    book: &Book,
+    recorder: Option<&Recorder>,
+) -> Result<Option<Snapshot>> {
+    let Some(reference) = &book.recording_id else {
+        return Ok(None);
+    };
+    let file = location(scope, path, reference).ok_or(STORAGE)?;
+    snapshot_at(&file, book, recorder, || {
+        let entry = credential(&file)?;
+        Ok(Zeroizing::new(entry.get_secret().map_err(|_| KEY)?))
+    })
+}
+fn snapshot_at(
+    file: &Path,
+    book: &Book,
+    recorder: Option<&Recorder>,
+    read_key: impl FnOnce() -> Result<Zeroizing<Vec<u8>>>,
+) -> Result<Option<Snapshot>> {
+    let active = recorder
+        .and_then(|r| r.session.as_ref())
+        .filter(|s| s.file == file);
+    let mut j = if let Some(s) = active {
+        let mut j = s.journal.clone();
+        j.append(&s.current, s.pending.clone())?;
+        j
+    } else {
+        if !file.try_exists().map_err(|_| STORAGE)? {
+            if file
+                .with_extension("lock")
+                .try_exists()
+                .map_err(|_| STORAGE)?
+                || file
+                    .with_extension("on")
+                    .try_exists()
+                    .map_err(|_| STORAGE)?
+            {
+                return Err(BAD_HISTORY);
+            }
+            return Ok(None);
+        }
+        Journal::read(file, &read_key()?)?
+    };
+    let source_head = j.revisions.last().ok_or(BAD_HISTORY)?.id.clone();
+    let actual = bodies(book);
+    if j.fingerprint != fingerprint(&actual) {
+        if recorder.is_none() && !j.paused && file.with_extension("on").exists() {
+            return Err(BAD_HISTORY);
+        }
+        j.append(&actual, vec![Edit::gap()])?;
+    }
+    j.validate()?;
+    if j.revisions
+        .last()
+        .is_none_or(|r| r.length != length(&actual))
+    {
+        return Err(BAD_HISTORY);
+    }
+    Ok(Some(Snapshot {
+        bytes: j.encode()?,
+        source_head,
+    }))
+}
+
+fn credential(file: &Path) -> Result<keyring::Entry> {
+    let name = file.file_name().and_then(|n| n.to_str()).ok_or(STORAGE)?;
+    keyring::Entry::new("app.wordmill.provenance.v1", name).map_err(|_| KEY)
+}
+
+// Publish the book last. A restored history gets a new local key and binding,
+// retains its immutable ancestors and never carries an activation marker.
+pub(crate) fn recover(scope: &str, out: &Path, book: &mut Book, bytes: &[u8]) -> Result<()> {
+    let reference = id()?;
+    let file = location(scope, out, &reference).ok_or(STORAGE)?;
+    recover_at(out, book, bytes, reference, &file, &credential(&file)?)
+}
+fn recover_at(
+    out: &Path,
+    book: &mut Book,
+    bytes: &[u8],
+    reference: String,
+    file: &Path,
+    entry: &keyring::Entry,
+) -> Result<()> {
+    if bytes.len() + 28 > LIMIT {
+        return Err(BAD_HISTORY);
+    }
+    if out.try_exists().map_err(|_| STORAGE)?
+        || file.try_exists().map_err(|_| STORAGE)?
+        || file
+            .with_extension("on")
+            .try_exists()
+            .map_err(|_| STORAGE)?
+    {
+        return Err("Choose a new location for the restored book.");
+    }
+    let mut j: Journal = serde_json::from_slice(bytes).map_err(|_| BAD_HISTORY)?;
+    j.validate()?;
+    let actual = bodies(book);
+    if j.fingerprint != fingerprint(&actual)
+        || j.revisions
+            .last()
+            .is_none_or(|r| r.length != length(&actual))
+    {
+        return Err(BAD_HISTORY);
+    }
+    j.paused = true;
+    book.recording_id = Some(reference);
+    book.backup_series = None;
+    let plain = Zeroizing::new(serde_json::to_vec(book).map_err(|_| STORAGE)?);
+    let key = vault::random(32)?;
+    let sealed = vault::seal(
+        &key,
+        file.file_name().ok_or(STORAGE)?.as_encoded_bytes(),
+        &j.encode()?,
+    )?;
+    fs::create_dir_all(file.parent().ok_or(STORAGE)?).map_err(|_| STORAGE)?;
+
+    if !matches!(entry.get_secret(), Err(keyring::Error::NoEntry)) {
+        return Err(KEY);
+    }
+    entry.set_secret(&key).map_err(|_| KEY)?;
+    let result = (|| {
+        if Zeroizing::new(entry.get_secret().map_err(|_| KEY)?) != key {
+            return Err(KEY);
+        }
+        vault::write_new(file, &sealed)?;
+        if let Err(e) = vault::write_new(out, &plain) {
+            let _ = fs::remove_file(file);
+            return Err(e);
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = entry.delete_credential();
+    }
+    result
+}
+
 struct Session {
     _lock: fs::File,
     file: PathBuf,
@@ -180,8 +411,7 @@ impl Session {
             .open(file.with_extension("lock"))
             .map_err(|_| STORAGE)?;
         lock.try_lock().map_err(|_| STORAGE)?;
-        let binding = file.file_name().and_then(|n| n.to_str()).ok_or(STORAGE)?;
-        let entry = keyring::Entry::new("app.wordmill.provenance.v1", binding).map_err(|_| KEY)?;
+        let entry = credential(&file)?;
         let exists = file.try_exists().map_err(|_| STORAGE)?;
         let key = match entry.get_secret() {
             Ok(bytes) if bytes.len() == 32 => Zeroizing::new(bytes),
@@ -197,12 +427,7 @@ impl Session {
         };
         let current = bodies(book);
         let mut journal = if exists {
-            if fs::metadata(&file).map_err(|_| STORAGE)?.len() > LIMIT as u64 {
-                return Err(INVALID);
-            }
-            let sealed = fs::read(&file).map_err(|_| STORAGE)?;
-            let bytes = vault::open(&key, binding.as_bytes(), &sealed).map_err(|_| INVALID)?;
-            serde_json::from_slice::<Journal>(&bytes).map_err(|_| INVALID)?
+            Journal::read(&file, &key)?
         } else {
             Journal::baseline(&current)?
         };
@@ -221,10 +446,7 @@ impl Session {
         Ok(session)
     }
     fn persist(&self) -> Result<()> {
-        let plain = Zeroizing::new(serde_json::to_vec(&self.journal).map_err(|_| STORAGE)?);
-        if plain.len() + 28 > LIMIT {
-            return Err("Recording paused. Local history reached its 16 MiB preview limit.");
-        }
+        let plain = self.journal.encode()?;
         let sealed = vault::seal(
             &self.key,
             self.file.file_name().ok_or(STORAGE)?.as_encoded_bytes(),
@@ -465,7 +687,7 @@ impl Recorder {
             }
         } else {
             ui.label("Record edit counts and input sources when this book is saved. Existing text starts as a baseline. Wordmill adds a random ID to the book and resumes automatically on this device at this location.");
-            ui.label("Only use sample books. The encrypted journal stays on this device outside Cloud backups. Losing the device key loses the history. No text, keystrokes or clipboard contents are stored in the journal. No witness submissions yet.");
+            ui.label("Only use sample books. Cloud backups for this book in this workspace include the encrypted journal. Without backups, losing the device key loses the history. No text, keystrokes or clipboard contents are stored in the journal. No witness submissions yet.");
             if ui
                 .button("Enable or resume recording for this book")
                 .clicked()
@@ -596,5 +818,124 @@ mod tests {
         }
 
         assert_eq!(h["revisions"][3]["length"], 5);
+    }
+    #[test]
+    fn snapshot_preserves_pending_edits_and_restores_under_new_key() {
+        let d = tempfile::tempdir().unwrap();
+        let mut book = Book::default();
+        book.roots[0].body = "before".into();
+        let mut recorder = Recorder::test_session(&book, d.path());
+        let s = recorder.session.as_mut().unwrap();
+        s.persist().unwrap();
+        let file = s.file.clone();
+        let key = s.key.clone();
+        let saved = snapshot_at(&file, &book, None, || Ok(key.clone()))
+            .unwrap()
+            .unwrap();
+        let saved_j: Journal = serde_json::from_slice(&saved.bytes).unwrap();
+        assert_eq!(saved_j.revisions.len(), 1);
+        book.roots[0].body.push('!');
+        s.current = bodies(&book);
+        s.pending
+            .push(change("before", "before!", &[Event::Text("!".into())]).unwrap());
+        let manual = snapshot_at(&file, &book, Some(&recorder), || panic!())
+            .unwrap()
+            .unwrap();
+        assert_eq!(recorder.pending_sources(), ["typed"]);
+        assert_eq!(Journal::read(&file, &key).unwrap().revisions.len(), 1);
+        let entry =
+            keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        let out = d.path().join("copy.novel");
+        let new_file = d.path().join("copy-journal");
+        let reference = id().unwrap();
+        assert!(
+            recover_at(
+                &out,
+                &mut book,
+                &saved.bytes,
+                reference.clone(),
+                &new_file,
+                &entry
+            )
+            .is_err()
+        );
+        let mut damaged: Journal = serde_json::from_slice(&manual.bytes).unwrap();
+        damaged.revisions[1].events[0].added = Some(400);
+        assert!(
+            recover_at(
+                &out,
+                &mut book,
+                &damaged.encode().unwrap(),
+                reference.clone(),
+                &new_file,
+                &entry
+            )
+            .is_err()
+        );
+        assert!(!out.exists() && !new_file.exists());
+        assert!(matches!(entry.get_secret(), Err(keyring::Error::NoEntry)));
+        assert!(
+            vault::round_trip_history(&book, &manual.bytes, &out, |decoded, history| {
+                recover_at(&out, decoded, history, reference.clone(), &new_file, &entry)
+            })
+            .unwrap()
+        );
+        let restored = crate::model::read_book_file(&out).unwrap().0;
+        assert_eq!(restored.roots[0].body, "before!");
+        assert_eq!(restored.recording_id, Some(reference));
+        assert!(restored.backup_series.is_none());
+        assert!(!new_file.with_extension("on").exists());
+        let fresh = entry.get_secret().unwrap();
+        assert_ne!(&*key, &fresh);
+        let mut j = Journal::read(&new_file, &fresh).unwrap();
+        assert!(j.paused);
+        assert_eq!(j.history, saved_j.history);
+        assert_eq!(j.revisions[0].id, saved_j.revisions[0].id);
+        assert_eq!(j.revisions[1].events[0].kind, "typed");
+        assert!(j.resume(&bodies(&restored)).unwrap());
+        assert_eq!(j.revisions[2].events[0].kind, "gap");
+        assert!(
+            recover_at(
+                &out,
+                &mut book,
+                &manual.bytes,
+                id().unwrap(),
+                &new_file,
+                &entry
+            )
+            .is_err()
+        );
+        assert_eq!(entry.get_secret().unwrap(), fresh);
+    }
+    #[test]
+    fn paused_snapshots_and_missing_history() {
+        let d = tempfile::tempdir().unwrap();
+        let mut book = Book::default();
+        let mut r = Recorder::test_session(&book, d.path());
+        let s = r.session.as_mut().unwrap();
+        let file = &s.file;
+        assert!(
+            snapshot_at(file, &book, None, || panic!())
+                .unwrap()
+                .is_none()
+        );
+        fs::write(file.with_extension("on"), b"1").unwrap();
+        assert!(snapshot_at(file, &book, None, || panic!()).is_err());
+        s.persist().unwrap();
+        assert!(snapshot_at(file, &book, None, || Err(KEY)).is_err());
+        book.roots[0].body.push('x');
+        assert!(snapshot_at(file, &book, None, || Ok(s.key.clone())).is_err());
+        s.journal.paused = true;
+        s.persist().unwrap();
+        let read = || {
+            snapshot_at(file, &book, None, || Ok(s.key.clone()))
+                .unwrap()
+                .unwrap()
+        };
+        let a = read();
+        let b = read();
+        assert_eq!(a.source_head, b.source_head);
+        let journal: Journal = serde_json::from_slice(&a.bytes).unwrap();
+        assert_eq!(journal.revisions[1].events[0].kind, "gap");
     }
 }

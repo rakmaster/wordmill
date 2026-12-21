@@ -119,7 +119,7 @@ impl Access {
         }
         Ok(())
     }
-    fn restore(&self, v: &Version, code: &str, out: &Path) -> Result<()> {
+    fn restore(&self, v: &Version, code: &str, out: &Path) -> Result<bool> {
         let mut buf = Vec::with_capacity(v.bytes);
         for part in 0..v.bytes.div_ceil(CHUNK) {
             let reply = self.request(json!({"op":"get","object":v.object_id,"part":part}))?;
@@ -239,7 +239,7 @@ fn sync(access: Access, path: PathBuf, id: String, cache: PathBuf) -> Result<Out
         let _ = fs::remove_file(&queued);
     }
     let mut raw = Zeroizing::new(Vec::new());
-    fs::File::open(path)
+    fs::File::open(&path)
         .map_err(|_| STORAGE)?
         .take((LIMIT + 1) as u64)
         .read_to_end(&mut raw)
@@ -247,20 +247,31 @@ fn sync(access: Access, path: PathBuf, id: String, cache: PathBuf) -> Result<Out
     if raw.len() > LIMIT {
         return Err("Saved book exceeds the 64 MiB preview limit.");
     }
-    let fingerprint = hash(&raw);
-    if state.last.as_ref() == Some(&fingerprint) {
-        return Ok(Outcome::Saved);
-    }
     let (mut book, newer) =
         crate::model::parse_book(std::str::from_utf8(&raw).map_err(|_| INVALID)?)
             .map_err(|_| INVALID)?;
     if newer || book.backup_series.as_deref() != Some(&id) {
         return Err("Save this book before backing it up.");
     }
+    let history = crate::provenance::snapshot(&access.scope, &path, &book, None)?;
+    let fingerprint = match &history {
+        Some(h) => format!("{}.{}", hash(&raw), hash(h.source_head.as_bytes())),
+        None => hash(&raw),
+    };
+    if state.last.as_ref() == Some(&fingerprint) {
+        return Ok(Outcome::Saved);
+    }
+    book.recording_id = None;
     book.backup_series = None;
     book.format_version = crate::model::FORMAT_VERSION;
     let object = vault::new_id()?;
-    let bytes = vault::cloud_snapshot(&access.scope, &id, &object, &book)?;
+    let bytes = vault::cloud_snapshot(
+        &access.scope,
+        &id,
+        &object,
+        &book,
+        history.as_ref().map(|h| h.bytes.as_slice()),
+    )?;
     store(&queued, &bytes)?;
     state.pending = Some((object.clone(), fingerprint.clone(), hash(&bytes)));
     save_state(&cache, &state)?;
@@ -276,7 +287,7 @@ fn sync(access: Access, path: PathBuf, id: String, cache: PathBuf) -> Result<Out
 enum Outcome {
     Saved,
     Versions(Vec<Version>),
-    Restored,
+    Restored(bool),
 }
 #[derive(Default)]
 pub struct Backups {
@@ -325,6 +336,7 @@ impl Backups {
         access: Option<Access>,
         path: Option<&Path>,
         book: &Book,
+        recorder: &crate::provenance::Recorder,
     ) -> Result<bool> {
         let (Some(a), Some(path), Some(id)) = (access, path, book.backup_series.as_deref()) else {
             return Ok(false);
@@ -336,11 +348,19 @@ impl Backups {
         if book.format_version > crate::model::FORMAT_VERSION {
             return Err("Newer book format. Version saved locally only.");
         }
+        let history = crate::provenance::snapshot(&a.scope, path, book, Some(recorder))?;
         let mut copy = book.clone();
+        copy.recording_id = None;
         copy.backup_series = None;
         copy.format_version = crate::model::FORMAT_VERSION;
         let obj = vault::new_id()?;
-        let data = vault::cloud_snapshot(&a.scope, id, &obj, &copy)?;
+        let data = vault::cloud_snapshot(
+            &a.scope,
+            id,
+            &obj,
+            &copy,
+            history.as_ref().map(|h| h.bytes.as_slice()),
+        )?;
         enqueue(&cache, &obj, &data)?;
         self.changed = true;
         self.next = None;
@@ -401,7 +421,8 @@ impl Backups {
                         "Choose a recovery copy or saved version."
                     }
                 }
-                Ok(Outcome::Restored) => "Verified and restored a new local copy.",
+                Ok(Outcome::Restored(true)) => "Restored the book and encrypted writing history. Enable recording in this workspace to continue.",
+                Ok(Outcome::Restored(false)) => "Verified and restored a new local copy.",
                 Ok(Outcome::Saved) => {
                     self.versions.clear();
                     if self.changed {
@@ -449,7 +470,7 @@ impl Backups {
         let Some(a) = access else { return };
         ui.separator();
         ui.strong("Cloud backups · Private sandbox");
-        ui.label("Only encrypted copies leave this computer. Keep your recovery key. One rolling recovery copy and up to 10 versions you save in Versions per book. Restore for 30 days after coverage ends.");
+        ui.label("Copies include available writing history for this workspace. Wordmill encrypts both on this device. Keep your recovery key. One rolling recovery copy and up to 10 versions you save in Versions per book. Restore for 30 days after coverage ends.");
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
@@ -560,8 +581,7 @@ impl Backups {
                 let code = std::mem::take(&mut self.code);
                 self.hide();
                 self.start(ui.ctx(), move || {
-                    a.restore(&v, &code, &out)?;
-                    Ok(Outcome::Restored)
+                    a.restore(&v, &code, &out).map(Outcome::Restored)
                 });
                 return;
             }
@@ -679,16 +699,20 @@ mod tests {
         };
         assert!(
             !queue
-                .save_version(Some(access()), Some(path), &book)
+                .save_version(Some(access()), Some(path), &book, &Default::default())
                 .unwrap()
         );
         book.backup_series = Some(vault::new_id().unwrap());
         assert!(
             !queue
-                .save_version(Some(access()), Some(path), &book)
+                .save_version(Some(access()), Some(path), &book, &Default::default())
                 .unwrap()
         );
-        assert!(!queue.save_version(None, Some(path), &book).unwrap());
+        assert!(
+            !queue
+                .save_version(None, Some(path), &book, &Default::default())
+                .unwrap()
+        );
     }
     #[test]
     fn author_queue_is_separate_and_bounded() {

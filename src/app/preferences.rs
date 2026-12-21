@@ -268,6 +268,7 @@ impl App {
                             ui.label("Use a test book in this preview. Save the book, select your workspace and choose Save encrypted backup… to set up a local copy. Store the recovery key separately and confirm it. Wordmill cannot replace it.");
                             ui.label("Choose Enable automatic backups for this book and save again. Saved changes update one recovery copy every five minutes while the book is open. Choose Versions → Save version to keep a milestone locally and queue an encrypted copy. Cloud keeps the latest ten per book.");
                         }
+                        ui.label("Cloud copies include the writing history recorded for this book in the same workspace. Restore brings it back encrypted on this device. Open the new book and enable recording to continue with a gap. Local .wmbak files contain only the book.");
                         ui.label("To recover a book, choose List workspace backups, select a copy and enter its recovery key. Choose Verify and restore… and save the readable book under a new name in a private folder. Cloud restore remains available for 30 days after coverage ends.");
                         ui.label("For a local .wmbak file, choose Restore a copy with a recovery key… instead.");
                     });
