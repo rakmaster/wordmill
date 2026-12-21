@@ -6,6 +6,10 @@ repository = "https://github.com/rakmaster/wordmill"
 edition = "2024"
 
 [dependencies]
+age = { version = "0.13", default-features = false }
+zeroize = "1.9"
+flate2 = "1.1"
+tempfile = "3.27"
 ring = "0.17"
 url = "2"
 webbrowser = "1"

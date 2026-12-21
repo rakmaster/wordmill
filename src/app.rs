@@ -397,6 +397,7 @@ pub struct App {
     import_text: String,
     import_mode: ImportMode,
     settings_open: bool,
+    vault: crate::vault::Panel,
     cloud: crate::cloud::Cloud,
     update_check: updates::Check,
     /// Messages, running work and redraw counts, for the status bar.
@@ -617,6 +618,7 @@ impl App {
             import_text: String::new(),
             import_mode: ImportMode::Combined,
             settings_open: false,
+            vault: Default::default(),
             cloud: Default::default(),
             update_check: updates::Check::default(),
             activity: activity::Activity::default(),
@@ -738,6 +740,7 @@ impl App {
         if self.settings_open {
             self.settings_window(ctx);
         }
+        if !self.settings_open || self.settings_topic != crate::settings::Topic::Cloud { self.vault.clear(); }
         if self.pdf_open {
             self.pdf_window(ctx);
         }

@@ -2,6 +2,27 @@
 
 Cloud is optional. Writing and exporting your manuscript stay free.
 
-Open Settings → Wordmill Cloud and choose **Sign in with browser**. Use the invited Google account and check that Wordmill and the browser show the same eight characters before connecting. Choose a workspace to see its plan. **Refresh subscription** checks again after a billing change. This preview shows sandbox coverage. It does not upload books, start backups, record writing or create evidence exports.
+Open Settings → Wordmill Cloud and choose **Sign in with browser**. Use the invited Google account and check that Wordmill and the browser show the same eight characters before connecting. Choose a workspace to see its plan. **Refresh subscription** checks again after a billing change. This preview shows sandbox coverage. Sign-in never uploads books, starts backups, records writing or creates evidence exports.
 
 Use **Sign out of Cloud** to disconnect this installation. If this computer is unavailable, open [your account](https://cloud.wordmill.app/account.html) and disconnect its device ID. Reconnect after 30 days. Sign-in requires an unlocked system credential store including Secret Service on Linux. No refresh credential goes in the book or settings file. The app keeps its signed status in memory for up to 15 minutes and rechecks every five minutes. Local writing, history and ordinary exports continue without Cloud.
+
+## Make an encrypted copy
+
+1. Open a book and choose **Settings → Wordmill Cloud**. Select a workspace you own with encrypted backup coverage.
+2. Choose **Save encrypted backup**. During first use, save the generated recovery key in a password manager under the workspace and computer name. Keep it separate from your backup files. Confirm it by entering the saved key.
+3. Choose **Save encrypted backup** again and pick a new filename. Wordmill saves a local `.wmbak` snapshot. The preview supports up to 64 MiB of serialized book data. The original book, autosaves and local history remain unchanged and readable.
+4. Test **Restore a copy with a recovery key** with the saved key before relying on a backup. Select a private location and a new filename. Open the resulting unencrypted `.novel` copy to verify the contents. Restore works while signed out and after a subscription ends.
+
+The snapshot includes current manuscript content, notes and embedded assets. It excludes version history, external files and app preferences. This preview does not upload, schedule backups or synchronize keys between devices. Keep existing backup routines in place.
+
+**Anyone with the key and file can read the book.** Avoid screen sharing during setup. Wordmill does not save the recovery key for later display. Each workspace uses a separate key on each installation with an independent credential store. Keep previous keys when switching computers or resetting the store. Signing out leaves the local backup key in the OS credential store. Google account recovery cannot unlock these files. Keep the source book if you lose a key.
+
+## Developer notes
+
+Run `cargo run --locked --example check_credential_store` from a normal desktop terminal to test an isolated synthetic credential across processes and verify its deletion.
+
+Portable snapshot version 1 uses a WM1-prefixed base64url recovery key with 32 random bytes. The credential store holds a separate 32-byte master key and its recovery envelope. A local checksum detects damaged records. The service never participates in this flow.
+
+The file begins with WMBK, version byte 1, a SHA-256 account/workspace scope digest, a 16-byte key epoch and the master key wrapped under the recovery key. Two fresh 16-byte identifiers and a wrapped per-snapshot project key follow. The encrypted manifest has a big-endian u32 envelope length. Each wrap uses ring AES-256-GCM with a fresh 12-byte nonce and 16-byte tag. Associated data covers the preceding header bytes up to the envelope, excluding the manifest length. The manifest contains a SHA-256 ciphertext digest, the big-endian u64 plaintext size and a fresh age PQ identity. The body is zlib-compressed book JSON encrypted with the [age Rust library](https://docs.rs/age/0.13.0/age/). Restore verifies the envelopes, body, size and book format before publishing a new file without overwriting an existing one.
+
+File sizes and repeated scope and key epochs are observable. These are independent local snapshots without a trusted sequence. Cloud upload will require rollback protection, key lifecycle and device enrollment review, and an independent review of this format. Keep these archives separate from evidence submissions.

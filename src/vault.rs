@@ -1,0 +1,559 @@
+//! Portable encrypted .novel snapshots. No network or telemetry.
+use age::{pq::Identity, secrecy::ExposeSecret};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
+use ring::{
+    aead::{self, Aad, LessSafeKey, Nonce, UnboundKey},
+    digest::{SHA256, digest},
+    rand::{SecureRandom, SystemRandom},
+};
+use std::{
+    io::{Read, Write},
+    path::Path,
+};
+use zeroize::Zeroizing as Z;
+
+type Result<T> = std::result::Result<T, &'static str>;
+const INVALID: &str = "Could not verify this backup. Check the recovery key and file.";
+const FAILED: &str = "Could not create the encrypted backup.";
+const STORE: &str = "Secure storage unavailable. Unlock the system credential store and retry.";
+const IO: &str = "Could not write a new file. Choose an unused name in a writable folder.";
+const MAGIC: &[u8] = b"WMBK\x01";
+const LIMIT: usize = 64 * 1024 * 1024;
+const MAX_ARCHIVE: usize = LIMIT + 1024 * 1024;
+const PREFIX: &str = "WM1-";
+type Secret = Z<Vec<u8>>;
+
+fn random(n: usize) -> Result<Secret> {
+    let mut bytes = Z::new(vec![0; n]);
+    SystemRandom::new().fill(&mut bytes).map_err(|_| FAILED)?;
+    Ok(bytes)
+}
+fn aead(key: &[u8]) -> Result<LessSafeKey> {
+    Ok(LessSafeKey::new(
+        UnboundKey::new(&aead::AES_256_GCM, key).map_err(|_| INVALID)?,
+    ))
+}
+fn seal(key: &[u8], aad: &[u8], data: &[u8]) -> Result<Vec<u8>> {
+    let mut result = random(12)?.to_vec();
+    let mut encrypted = Z::new(data.to_vec());
+    aead(key)?
+        .seal_in_place_append_tag(
+            Nonce::try_assume_unique_for_key(&result).map_err(|_| FAILED)?,
+            Aad::from(aad),
+            &mut *encrypted,
+        )
+        .map_err(|_| FAILED)?;
+    result.extend_from_slice(&encrypted);
+    Ok(result)
+}
+fn open(key: &[u8], aad: &[u8], data: &[u8]) -> Result<Secret> {
+    let (nonce, cipher) = data.split_at_checked(12).ok_or(INVALID)?;
+    let mut bytes = Z::new(cipher.to_vec());
+    let len = aead(key)?
+        .open_in_place(
+            Nonce::try_assume_unique_for_key(nonce).map_err(|_| INVALID)?,
+            Aad::from(aad),
+            &mut bytes,
+        )
+        .map_err(|_| INVALID)?
+        .len();
+    bytes.truncate(len);
+    Ok(bytes)
+}
+fn recovery(text: &str) -> Result<Secret> {
+    let bytes = Z::new(
+        B64.decode(text.trim().strip_prefix(PREFIX).ok_or(INVALID)?)
+            .map_err(|_| INVALID)?,
+    );
+    if bytes.len() != 32 {
+        return Err(INVALID);
+    }
+    Ok(bytes)
+}
+fn scope(account: &str, workspace: &str) -> String {
+    B64.encode(digest(
+        &SHA256,
+        format!("wordmill.backup.v1/{account}/{workspace}").as_bytes(),
+    ))
+}
+
+// Scope digest and key epoch remain opaque. Only the wrapped master travels with a file.
+struct Vault {
+    master: Secret,
+    header: Vec<u8>,
+}
+const CONTEXT: usize = 5 + 32 + 16;
+const HEADER: usize = CONTEXT + 60;
+impl Vault {
+    fn create(scope: &str, code: &str) -> Result<Self> {
+        let mut header = MAGIC.to_vec();
+        header.extend(B64.decode(scope).map_err(|_| FAILED)?);
+        header.extend_from_slice(&random(16)?);
+        let master = random(32)?;
+        header.extend(seal(&recovery(code)?, &header, &master)?);
+        Ok(Self { master, header })
+    }
+    fn entry(scope: &str) -> Result<keyring::Entry> {
+        keyring::Entry::new("app.wordmill.backup.v1", scope).map_err(|_| STORE)
+    }
+    fn load(scope: &str) -> Result<Option<Self>> {
+        Self::read_entry(scope, &Self::entry(scope)?)
+    }
+    fn read_entry(scope: &str, entry: &keyring::Entry) -> Result<Option<Self>> {
+        let raw = match entry.get_secret() {
+            Ok(b) => Z::new(b),
+            Err(keyring::Error::NoEntry) => return Ok(None),
+            Err(_) => return Err(STORE),
+        };
+        if raw.len() != HEADER + 64
+            || digest(&SHA256, &raw[..HEADER + 32]).as_ref() != &raw[HEADER + 32..]
+            || !raw.starts_with(MAGIC)
+            || B64.encode(&raw[5..37]) != scope
+        {
+            return Err(STORE);
+        }
+        Ok(Some(Self {
+            master: Z::new(raw[HEADER..HEADER + 32].to_vec()),
+            header: raw[..HEADER].to_vec(),
+        }))
+    }
+    fn save(&self, scope: &str) -> Result<()> {
+        // Avoid replacing another setup completed while the confirmation page was open.
+        let dir = crate::recents::config_dir().ok_or(STORE)?;
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(dir.join("backup-setup.lock"))
+            .map_err(|_| STORE)?;
+        lock.try_lock()
+            .map_err(|_| "Another Wordmill window is setting up backups.")?;
+        self.write_entry(scope, &Self::entry(scope)?)
+    }
+    fn write_entry(&self, scope: &str, entry: &keyring::Entry) -> Result<()> {
+        if Self::read_entry(scope, entry)?.is_some() {
+            return Err("This workspace already has a backup key. Try again.");
+        }
+        let mut raw = Z::new(Vec::with_capacity(HEADER + 32 + 32));
+        raw.extend_from_slice(&self.header);
+        raw.extend_from_slice(&self.master);
+        // Detect accidental damage to the local record before writing an unrecoverable copy.
+        let checksum = digest(&SHA256, &raw);
+        raw.extend_from_slice(checksum.as_ref());
+        entry.set_secret(&raw).map_err(|_| STORE)?;
+        let saved = Self::read_entry(scope, entry)?.ok_or(STORE)?;
+        if saved.header != self.header || saved.master != self.master {
+            return Err(STORE);
+        }
+        Ok(())
+    }
+    fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>> {
+        if plain.len() > LIMIT {
+            return Err("This preview supports manuscripts up to 64 MiB.");
+        }
+        let mut archive = self.header.clone();
+        // Standalone snapshots have independent project and object identifiers.
+        archive.extend_from_slice(&random(32)?);
+        let project = random(32)?;
+        archive.extend(seal(&self.master, &archive, &project)?);
+        let identity = Identity::generate();
+        let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(plain).map_err(|_| FAILED)?;
+        let compressed = Z::new(encoder.finish().map_err(|_| FAILED)?);
+        let payload = age::encrypt(&identity.to_public(), &compressed).map_err(|_| FAILED)?;
+        let mut manifest = Z::new(digest(&SHA256, &payload).as_ref().to_vec());
+        manifest.extend_from_slice(&(plain.len() as u64).to_be_bytes());
+        manifest.extend_from_slice(identity.to_string().expose_secret().as_bytes());
+        let sealed = seal(&project, &archive, &manifest)?;
+        archive.extend_from_slice(&(sealed.len() as u32).to_be_bytes());
+        archive.extend(sealed);
+        archive.extend(payload);
+        if archive.len() > MAX_ARCHIVE {
+            return Err(FAILED);
+        }
+        Ok(archive)
+    }
+}
+fn decrypt(archive: &[u8], code: &str) -> Result<Secret> {
+    const OBJECT: usize = HEADER + 32;
+    const END: usize = OBJECT + 60;
+    if !archive.starts_with(MAGIC) || archive.len() < END + 4 || archive.len() > MAX_ARCHIVE {
+        return Err(INVALID);
+    }
+    let master = open(
+        &recovery(code)?,
+        &archive[..CONTEXT],
+        &archive[CONTEXT..HEADER],
+    )?;
+    let project = open(&master, &archive[..OBJECT], &archive[OBJECT..END])?;
+    let n = u32::from_be_bytes(archive[END..END + 4].try_into().map_err(|_| INVALID)?) as usize;
+    if n > 16384 {
+        return Err(INVALID);
+    }
+    let (sealed, payload) = archive[END + 4..].split_at_checked(n).ok_or(INVALID)?;
+    let manifest = open(&project, &archive[..END], sealed)?;
+    if manifest.len() < 41 || manifest[..32] != *digest(&SHA256, payload).as_ref() {
+        return Err(INVALID);
+    }
+    let size = u64::from_be_bytes(manifest[32..40].try_into().map_err(|_| INVALID)?);
+    if size > LIMIT as u64 {
+        return Err(INVALID);
+    }
+    let identity: Identity = std::str::from_utf8(&manifest[40..])
+        .map_err(|_| INVALID)?
+        .parse()
+        .map_err(|_| INVALID)?;
+    let compressed = Z::new(age::decrypt(&identity, payload).map_err(|_| INVALID)?);
+    let mut plain = Z::new(Vec::new());
+    ZlibDecoder::new(&compressed[..])
+        .take(size + 1)
+        .read_to_end(&mut plain)
+        .map_err(|_| INVALID)?;
+    if plain.len() as u64 != size {
+        return Err(INVALID);
+    }
+    Ok(plain)
+}
+fn write_new(path: &Path, data: &[u8]) -> Result<()> {
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().ok_or(IO)?).map_err(|_| IO)?;
+    tmp.write_all(data).map_err(|_| IO)?;
+    tmp.as_file().sync_all().map_err(|_| IO)?;
+    tmp.persist_noclobber(path).map_err(|_| IO)?;
+    Ok(())
+}
+fn restore(source: &Path, out: &Path, code: &str) -> Result<()> {
+    let mut buf = Vec::new();
+    std::fs::File::open(source)
+        .map_err(|_| INVALID)?
+        .take(MAX_ARCHIVE as u64 + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| INVALID)?;
+    let plain = decrypt(&buf, code)?;
+    crate::model::parse_book(std::str::from_utf8(&plain).map_err(|_| INVALID)?)
+        .map_err(|_| INVALID)?;
+    write_new(out, &plain)
+}
+
+use eframe::egui;
+use std::sync::mpsc::{self, Receiver};
+enum Page {
+    Idle,
+    Setup {
+        scope: String,
+        code: Z<String>,
+        confirm: Z<String>,
+        hidden: bool,
+    },
+    Restore {
+        source: std::path::PathBuf,
+        code: Z<String>,
+    },
+}
+#[derive(Default)]
+pub struct Panel {
+    page: Option<Page>,
+    message: String,
+    worker: Option<Receiver<Result<&'static str>>>,
+}
+fn generate() -> Result<Z<String>> {
+    let mut text = Z::new(String::with_capacity(47));
+    text.push_str(PREFIX);
+    B64.encode_string(random(32)?.as_slice(), &mut text);
+    Ok(text)
+}
+fn pick_save(ext: &str, default: &str) -> Option<std::path::PathBuf> {
+    let mut out = rfd::FileDialog::new()
+        .add_filter(ext, &[ext])
+        .set_file_name(default)
+        .save_file()?;
+    if !out.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+        out.set_extension(ext);
+    }
+    Some(out)
+}
+impl Panel {
+    pub fn clear(&mut self) {
+        self.page = None;
+    }
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        work: impl FnOnce() -> Result<&'static str> + Send + 'static,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        self.worker = Some(rx);
+        self.message.clear();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+            ctx.request_repaint();
+        });
+    }
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        owner: Option<(&str, &str)>,
+        book: &crate::model::Book,
+    ) {
+        ui.separator();
+        ui.strong("Encrypted backup · Local preview");
+        ui.label("Save a protected copy of the current book, including notes and embedded images. History and external files are separate. Nothing is uploaded.");
+        if let Some(worker) = &self.worker {
+            match worker.try_recv() {
+                Ok(result) => self.message = result.unwrap_or_else(|e| e).into(),
+                Err(mpsc::TryRecvError::Empty) => {
+                    ui.spinner();
+                    return;
+                }
+                Err(_) => self.message = "Backup task interrupted.".into(),
+            }
+            self.worker = None;
+        }
+        let active = owner.map(|(a, w)| scope(a, w));
+        if matches!(&self.page,Some(Page::Setup{scope,..}) if active.as_ref()!=Some(scope)) {
+            self.clear();
+        }
+        if !self.message.is_empty() {
+            ui.label(&self.message);
+        }
+        let page = self.page.take().unwrap_or(Page::Idle);
+        self.page = match page {
+            Page::Idle => {
+                if let Some(scope) = active
+                    && ui.button("Save encrypted backup…").clicked()
+                {
+                    self.message.clear();
+                    match Vault::load(&scope) {
+                        Ok(Some(vault)) => {
+                            if let Some(out) = pick_save("wmbak", "Backup.wmbak") {
+                                let mut snapshot = book.clone();
+                                if snapshot.format_version > crate::model::FORMAT_VERSION {
+                                    self.message="Open this book with a newer Wordmill to avoid losing data.".into();
+                                    return;
+                                }
+                                snapshot.format_version = crate::model::FORMAT_VERSION;
+                                self.start(ui.ctx(), move || {
+                                    let plain =
+                                        Z::new(serde_json::to_vec(&snapshot).map_err(|_| FAILED)?);
+                                    let bytes = vault.encrypt(&plain)?;
+                                    write_new(&out, &bytes)?;
+                                    Ok("Encrypted backup saved. Keep the recovery key separate.")
+                                });
+                            }
+                        }
+                        Ok(None) => match generate() {
+                            Ok(code) => {
+                                self.page = Some(Page::Setup {
+                                    scope,
+                                    code,
+                                    confirm: Z::default(),
+                                    hidden: false,
+                                });
+                                return;
+                            }
+                            Err(e) => self.message = e.into(),
+                        },
+                        Err(e) => self.message = e.into(),
+                    }
+                }
+                if ui.button("Restore a copy with a recovery key…").clicked()
+                    && let Some(source) = rfd::FileDialog::new()
+                        .add_filter("Encrypted Wordmill backup", &["wmbak"])
+                        .pick_file()
+                {
+                    self.message.clear();
+                    Some(Page::Restore {
+                        source,
+                        code: Z::default(),
+                    })
+                } else {
+                    None
+                }
+            }
+            Page::Setup {
+                scope,
+                code,
+                mut confirm,
+                mut hidden,
+            } => {
+                ui.strong("Save your recovery key");
+                ui.label("Save this key in a password manager, separate from your backups. Anyone with the key and a backup can read that book. Wordmill cannot reset this key. It covers backups made with this workspace key on this device.");
+                if !hidden {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(code.as_str()).monospace())
+                            .wrap()
+                            .selectable(true),
+                    );
+                    if ui.button("I saved my key").clicked() {
+                        hidden = true;
+                    }
+                } else {
+                    ui.label("Enter the saved key to confirm. Wordmill stores a separate backup key in your system credential store.");
+                    secret_field(ui, &mut confirm);
+                    if ui.button("Confirm and enable local backups").clicked() {
+                        if confirm.trim() != code.as_str() {
+                            self.message = "Keys do not match. Check the saved key.".into();
+                        } else {
+                            match Vault::create(&scope, &code).and_then(|v| v.save(&scope)) {
+                                Ok(()) => {
+                                    self.message="Key verified. Choose Save encrypted backup to create your first copy.".into();
+                                    return;
+                                }
+                                Err(e) => self.message = e.into(),
+                            }
+                        }
+                    }
+                    if ui.button("Show key again").clicked() {
+                        hidden = false;
+                        confirm = Z::default();
+                    }
+                }
+                if ui.button("Cancel setup").clicked() {
+                    self.message.clear();
+                    None
+                } else {
+                    Some(Page::Setup {
+                        scope,
+                        code,
+                        confirm,
+                        hidden,
+                    })
+                }
+            }
+            Page::Restore { source, mut code } => {
+                ui.label("Enter the recovery key. The restored .novel file will be readable without a key. Choose a private location and a new name.");
+                secret_field(ui, &mut code);
+                if ui.button("Restore as a new book…").clicked() {
+                    if recovery(&code).is_err() {
+                        self.message = INVALID.into();
+                    } else if let Some(out) = pick_save("novel", "Restored.novel") {
+                        self.start(ui.ctx(), move || {
+                            restore(&source, &out, &code)?;
+                            Ok("Verified and restored a new copy. Open the .novel file to read it.")
+                        });
+                        return;
+                    }
+                }
+                if ui.button("Cancel restore").clicked() {
+                    self.message.clear();
+                    None
+                } else {
+                    Some(Page::Restore { source, code })
+                }
+            }
+        };
+    }
+}
+fn secret_field(ui: &mut egui::Ui, code: &mut Z<String>) {
+    ui.add(
+        egui::TextEdit::singleline(&mut **code)
+            .password(true)
+            .char_limit(64)
+            .desired_width(f32::INFINITY)
+            .hint_text("WM1-…"),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    fn fixture() -> (Z<String>, Vec<u8>, Vec<u8>) {
+        let code = generate().unwrap();
+        let v = Vault::create(&scope("author", "personal"), &code).unwrap();
+        let mut book = crate::model::Book::default();
+        book.title = "A private and unexpected title".into();
+        book.author = "A private author".into();
+        let bytes = serde_json::to_vec(&book).unwrap();
+        let a = v.encrypt(&bytes).unwrap();
+        (code, bytes, a)
+    }
+    #[test]
+    fn credential_round_trip_is_scoped_and_refuses_replacement() {
+        let entry =
+            keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        let id = scope("account", "personal");
+        let code = generate().unwrap();
+        let original = Vault::create(&id, &code).unwrap();
+        original.write_entry(&id, &entry).unwrap();
+        assert!(original.write_entry(&id, &entry).is_err());
+        assert!(Vault::read_entry(&scope("account", "team"), &entry).is_err());
+        let loaded = Vault::read_entry(&id, &entry).unwrap().unwrap();
+        let backup = loaded.encrypt(b"synthetic manuscript").unwrap();
+        let mut damaged = entry.get_secret().unwrap();
+        damaged[HEADER] ^= 1;
+        entry.set_secret(&damaged).unwrap();
+        assert!(Vault::read_entry(&id, &entry).is_err());
+        entry.delete_credential().unwrap();
+        assert_eq!(&**decrypt(&backup, &code).unwrap(), b"synthetic manuscript");
+    }
+    #[test]
+    fn restore_with_only_file_and_recovery_key() {
+        let (code, bytes, archive) = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.wmbak");
+        let out = dir.path().join("b.novel");
+        write_new(&path, &archive).unwrap();
+        for text in [
+            "A private and unexpected title",
+            "A private author",
+            code.as_str(),
+        ] {
+            assert!(!archive.windows(text.len()).any(|s| s == text.as_bytes()));
+        }
+        assert!(restore(&path, &out, &generate().unwrap()).is_err());
+        assert!(!out.exists());
+        restore(&path, &out, &code).unwrap();
+        assert_eq!(fs::read(&out).unwrap(), bytes);
+        fs::write(&out, b"existing").unwrap();
+        assert!(restore(&path, &out, &code).is_err());
+        assert_eq!(fs::read(&out).unwrap(), b"existing");
+    }
+    #[test]
+    fn reject_damaged_or_mixed_envelopes() {
+        let (code, _, a) = fixture();
+        for pos in [
+            0,
+            5,
+            38,
+            CONTEXT,
+            HEADER - 1,
+            HEADER,
+            HEADER + 32,
+            HEADER + 92,
+            HEADER + 97,
+            a.len() - 1,
+        ] {
+            let mut edit = a.clone();
+            edit[pos] ^= 1;
+            assert!(decrypt(&edit, &code).is_err());
+            assert!(decrypt(&a[..pos], &code).is_err());
+        }
+        let mut extra = a.clone();
+        extra.push(0);
+        assert!(decrypt(&extra, &code).is_err());
+        let mut swapped = fixture().2;
+        swapped[..HEADER].copy_from_slice(&a[..HEADER]);
+        assert!(decrypt(&swapped, &code).is_err());
+        assert!(recovery("WM1-invalid").is_err());
+        assert_ne!(scope("a", "w"), scope("a", "x"));
+        assert_ne!(scope("a", "w"), scope("b", "w"));
+    }
+    #[test]
+    fn independent_multichunk_objects_and_no_invalid_output() {
+        let code = generate().unwrap();
+        let vault = Vault::create(&scope("one", "two"), &code).unwrap();
+        let plain = random(256 * 1024).unwrap();
+        let a = vault.encrypt(&plain).unwrap();
+        let b = vault.encrypt(&plain).unwrap();
+        assert_ne!(&a[HEADER..HEADER + 32], &b[HEADER..HEADER + 32]);
+        assert_eq!(decrypt(&a, &code).unwrap().as_slice(), plain.as_slice());
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bad.wmbak");
+        let out = dir.path().join("out.novel");
+        write_new(&file, &a).unwrap();
+        assert!(restore(&file, &out, &code).is_err());
+        assert!(!out.exists());
+    }
+}

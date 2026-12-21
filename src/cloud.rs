@@ -20,6 +20,8 @@ const SITE: &str = "https://cloud.wordmill.app";
 const KEY: &str = "qhGE1mYrVrld0WDaGzYf_vNz3KQaNrkyOHFU0QjAPHM";
 const NETWORK: &str = "Cloud is unavailable. Check your connection and try again.";
 const INVALID: &str = "Could not verify Cloud access. Check the system clock or sign in again.";
+const STORE_FAILED: &str = "Could not save sign-in. Unlock the credential store and sign in again.";
+const STORE_OFFLINE: &str = "Could not save sign-in. Disconnect this device on the Cloud website.";
 const STORE: &str = "Unlock your system credential store and try again.";
 const REVOKED: &str = "This connection has expired or was disconnected. Sign in again.";
 type Result<T> = std::result::Result<T, &'static str>;
@@ -264,10 +266,23 @@ fn run(task: Task) -> Result<Option<Session>> {
             refresh: reply.refresh.ok_or(INVALID)?,
         };
 
-        entry
-            .set_password(&serde_json::to_string(&record).map_err(|_| STORE)?)
-            .map_err(|_| STORE)?;
-        std::fs::write(file, b"1").map_err(|_| STORE)?;
+        let serialized =
+            zeroize::Zeroizing::new(serde_json::to_string(&record).map_err(|_| STORE)?);
+        let saved = entry.set_password(&serialized).is_ok();
+        if !saved || std::fs::write(&file, b"1").is_err() {
+            // A successful exchange must not silently leave an unusable session linked.
+            if saved {
+                let _ = entry.delete_credential();
+            }
+            let _ = std::fs::remove_file(file);
+            let cleanup =
+                post(json!({"action":"logout","nonce":random()?,"refresh":record.refresh}));
+            return Err(if cleanup.is_ok() {
+                STORE_FAILED
+            } else {
+                STORE_OFFLINE
+            });
+        }
     }
     Ok(Some(Session {
         snapshot,
@@ -353,7 +368,9 @@ impl Cloud {
                 }
                 Err(msg) => {
                     self.message = msg.into();
-                    if msg == REVOKED || msg == INVALID || msg.starts_with("Signed out") {
+                    if matches!(msg, REVOKED | INVALID | STORE_FAILED | STORE_OFFLINE)
+                        || msg.starts_with("Signed out")
+                    {
                         self.session = None;
                         self.connected = false;
                         self.selected.clear();
@@ -380,6 +397,16 @@ impl Cloud {
             }
             ctx.request_repaint_after(Duration::from_secs(30));
         }
+    }
+    pub fn backup_owner(&self) -> Option<(&str, &str)> {
+        let snapshot = &self.session.as_ref()?.snapshot;
+        let w = snapshot
+            .workspaces
+            .iter()
+            .find(|w| w.id == self.selected && w.owner)?;
+        snapshot
+            .covered(&w.id, "backup.encrypted", now())
+            .then_some((&snapshot.account, &w.id))
     }
     pub fn show(&mut self, ui: &mut egui::Ui) {
         ui.strong(
@@ -435,7 +462,7 @@ impl Cloud {
                         if !any {
                             ui.label("No active Cloud Base coverage.");
                         } else {
-                            ui.weak("Plan coverage only. Backup and recording are not running.");
+                            ui.weak("Plan coverage only. Automatic backups and recording are off.");
                         }
                     } else {
                         ui.label("Choose an available workspace.");

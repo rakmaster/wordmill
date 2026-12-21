@@ -1,6 +1,7 @@
 mod diagnostics;
 mod app;
 mod cloud;
+mod vault;
 mod audio;
 mod autosave;
 mod contact;
