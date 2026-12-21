@@ -1,5 +1,6 @@
 //! OMP 0.1 draft checkpoints. Only a salted commitment and chain coordinates
-//! cross the witness boundary. Openings stay inside the encrypted journal.
+//! cross the witness boundary. Only chosen openings leave the encrypted journal on export.
+mod delivery;
 use super::*;
 use chrono::{DateTime, Utc};
 use ring::signature::{ED25519, UnparsedPublicKey};
@@ -72,6 +73,8 @@ pub(super) struct Chain {
     pending: Option<Opening>,
     latest: Option<String>,
     blocked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    delivery: Option<delivery::Delivery>,
 }
 fn tagged(tag: &str, value: &impl Serialize) -> Result<Vec<u8>> {
     let mut data = format!("omp/0.1/{tag}\0").into_bytes();
@@ -85,7 +88,7 @@ fn previous(last: Option<&Accepted>) -> Result<Option<String>> {
 fn check_opening(o: &Opening, project: Option<&str>, seq: usize) -> Result<()> {
     if Some(o.project.as_str()) != project
         || o.seq != seq as u64
-        || o.kind != "draft"
+        || !matches!(o.kind.as_str(), "draft" | "export")
         || !binary(&o.nonce, 32)
         || !binary(&o.file_hash, 32)
     {
@@ -125,6 +128,7 @@ impl Chain {
         {
             return Err(INVALID_RECEIPT);
         }
+        self.validate_delivery()?;
         let mut last = None;
         for (i, a) in self.accepted.iter().enumerate() {
             check_opening(&a.opening, self.project.as_deref(), i + 1)?;
@@ -138,7 +142,8 @@ impl Chain {
     }
     pub(super) fn cache_tag(&self) -> String {
         format!(
-            "{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}",
+            self.delivery.is_some(),
             self.accepted.len(),
             self.project.as_deref().unwrap_or(""),
             self.pending.as_ref().map_or("", |o| &o.nonce),
@@ -156,6 +161,7 @@ impl Chain {
         if self.blocked || self.accepted.len() >= MAX_RECEIPTS {
             return Ok(None);
         }
+        self.prepare_delivery()?;
         if self.pending.is_none() {
             let Some(digest) = &self.latest else {
                 return Ok(None);
@@ -212,6 +218,7 @@ impl Chain {
 }
 
 pub(crate) struct Access {
+    pub export: bool,
     pub token: String,
     pub workspace: String,
 }
@@ -240,6 +247,7 @@ impl Access {
 }
 #[derive(Default)]
 pub(super) struct Worker {
+    options: delivery::Options,
     pub(super) enabled: bool,
     pub(super) covered: bool,
     rx: Option<mpsc::Receiver<Result<Vec<u8>>>>,
@@ -299,6 +307,9 @@ impl Session {
         let Some(chain) = self.journal.witness.as_mut() else {
             return Ok(changed);
         };
+        if !access.export && chain.delivering() {
+            return Ok(changed);
+        }
         let Some(request) = chain.prepare(Utc::now().timestamp())? else {
             return Ok(changed);
         };
@@ -360,7 +371,7 @@ impl Session {
         if let Some(c) = &self.journal.witness {
             if let Some(last) = c.accepted.last() {
                 ui.label(format!(
-                    "{} signed draft checkpoints · last received {}",
+                    "{} signed checkpoints · last received {}",
                     c.accepted.len(),
                     last.receipt.body.received
                 ));

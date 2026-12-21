@@ -303,10 +303,8 @@ impl Journal {
                 }
             });
     }
-    // Private preview only. No export or sharing command.
-    #[cfg(test)]
-    fn activity_bytes(&self, history: &[u8]) -> Result<Vec<u8>> {
-        self.validate()?;
+    pub(super) fn activity_bytes(&self, history: &[u8]) -> Result<Vec<u8>> {
+        self.validate_sessions()?;
         let mut sessions = self.sessions.clone();
         sessions.sort_by(|a, b| (&a.day, &a.revisions[0]).cmp(&(&b.day, &b.revisions[0])));
         serde_json::to_vec(&serde_json::json!({"history_hash":hash(history),"sessions":sessions,"version":"omp-activity/1"})).map_err(|_|INVALID)

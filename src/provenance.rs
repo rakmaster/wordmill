@@ -734,7 +734,7 @@ impl Recorder {
             }
         } else {
             ui.label("Record edit counts and input sources when this book is saved. Existing text starts as a baseline. Wordmill adds a random ID to the book and resumes automatically on this device at this location.");
-            ui.label("Only use sample books. Cloud backups for this book in this workspace include the encrypted journal. Without backups, losing the device key loses the history. No text, keystrokes or clipboard contents are stored in the journal. Witness submissions require a separate choice.");
+            ui.label("Only use sample books. Cloud backups for this book in this workspace include the encrypted journal. Without backups, losing the device key loses the history. The journal stores counts. Preparing a publisher package also keeps an encrypted copy of the Word file until you remove the package. Witness submissions require a separate choice.");
             if ui
                 .button("Enable or resume recording for this book")
                 .clicked()

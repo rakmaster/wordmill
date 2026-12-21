@@ -50,7 +50,7 @@ The initial body text forms a baseline. Type a sentence, paste another, then sav
 
 Save before pausing. Recording resumes automatically for an enabled book at the same path on the same device when the selected workspace has valid signed coverage. A pause, detected loss of access or unobserved change can create a gap. Moving or copying the file requires separate activation and starts a separate history at the new location.
 
-This preview saves a private encrypted journal in the local Wordmill configuration folder, limited to 16 MiB per history. A random ID goes in the book. The journal contains counts, revision relationships and a body fingerprint, without manuscript or clipboard text. Its separate key lives in the system credential store. Without a successful Cloud backup, losing the device key can lose the history. Recording errors leave manuscript saves available.
+This preview saves a private encrypted journal in the local Wordmill configuration folder, limited to 16 MiB per history. A random ID goes in the book. The journal contains counts, revision relationships and a body fingerprint, without clipboard text. Preparing a publisher package adds the exact Word document to the encrypted journal. Its separate key lives in the system credential store. Without a successful Cloud backup, losing the device key can lose the history. Recording errors leave manuscript saves available.
 
 ## Optional writing sessions (OMP S1)
 
@@ -80,3 +80,14 @@ The first save requests a project and a signed draft checkpoint. Later changed s
 Before sending, Wordmill saves the private opening in the encrypted journal. Timeouts retry the identical commitment after five minutes while the book is open and covered. Pausing stops new requests. A request already sent can still complete. Enabling again retries pending work. A conflicting head or invalid signature stops submissions and preserves the queue. Keep both copies and investigate before continuing. Never continue the same chain concurrently from two restored copies.
 
 Cloud backups made after receipt verification include receipts and private openings. Keep the original drafts if you need to demonstrate their exact contents. An ordinary local .wmbak excludes this journal. Restored books require fresh consent before sending. The private preview has a 10,000 receipt ceiling per history and uses the approved December 2026 issuer key. Key rotation requires a desktop trust update.
+
+## Send a manuscript to a publisher
+
+Use a sample book during the preview. A covered Cloud owner can prepare a package after the first signed checkpoint. Ordinary manuscript exports remain free.
+
+1. Save the book. Under **Settings → Wordmill Cloud → Writing provenance**, open **Send a manuscript to a publisher**.
+2. Decide what to share. The recipient gets the Word file with the byline and all receipt dates for this project. Earlier drafts stay private. Revision history adds character counts, input sources, revision relationships and gaps. Activity adds session dates, active minutes and the revisions in each session. Both choices start off.
+3. Choose **Prepare and request signatures**. Wordmill freezes the files and sends a separate commitment for each one. The receipts date those commitments. Session dates come from the device. Keep signed checkpoints enabled while waiting.
+4. Choose **Verify and save ZIP**. Send the readable ZIP privately. Removing the prepared copy frees space in the current journal. Older backups and any ZIP copies you saved can still contain it.
+5. The recipient extracts the ZIP and follows README.txt for offline verification. Keep the original Word file unchanged and edit a separate copy. A mismatch means the selected file differs from the signed export. Ask for the original ZIP.
+6. Where hosted verification accepts the issuer, get permission to upload the readable files. Under **New submission → Received a Wordmill ZIP?**, select the extracted files together. Review the files and organization, then confirm the credit charge. Hosted review supports up to 512 receipts and less than 4 MiB including upload overhead. Reports expire after 90 days or can be deleted earlier. Billing records remain.

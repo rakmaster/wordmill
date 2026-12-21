@@ -416,7 +416,7 @@ impl Cloud {
         let w = s.workspaces.iter().find(|w| w.owner && w.id == self.selected)?;
         let t = now();
         (s.covered(&w.id,"provenance.record",t) && s.covered(&w.id,"provenance.witness",t))
-            .then(|| crate::provenance::witness::Access { token: session.access.clone(), workspace: w.id.clone() })
+            .then(|| crate::provenance::witness::Access { token: session.access.clone(), workspace: w.id.clone(), export: s.covered(&w.id,"provenance.export",t) })
     }
     pub fn recording_scope(&self) -> Option<String> {
         let s = &self.session.as_ref()?.snapshot;

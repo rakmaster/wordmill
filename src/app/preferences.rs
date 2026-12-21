@@ -262,6 +262,10 @@ impl App {
             Topic::Cloud => {
                 self.cloud.show(ui);
                 self.recorder.show(ui, self.cloud.recording_scope(), self.cloud.witness_access().is_some(), self.path.as_deref(), &mut self.book, &mut self.dirty);
+                if self.cloud.witness_access().is_some_and(|a| a.export)
+                    && self.recorder.delivery_ui(ui, &self.book, self.dirty) {
+                    self.backups.saved();
+                }
                 if self.cloud.backup_session().is_some() {
                     ui.collapsing("Cloud backup help", |ui| {
                         if self.cloud.backup_owner().is_some() {

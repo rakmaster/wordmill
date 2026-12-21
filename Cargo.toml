@@ -6,6 +6,7 @@ repository = "https://github.com/rakmaster/wordmill"
 edition = "2024"
 
 [dependencies]
+omp-verify = { git = "https://github.com/rakmaster/open-manuscript-provenance.git", rev = "a2d1c94ede9121d9db8c149a44d134b40b2b9cd1" }
 age = { version = "0.13", default-features = false }
 zeroize = "1.9"
 flate2 = "1.1"
