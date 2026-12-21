@@ -26,3 +26,18 @@ Portable snapshot version 1 uses a WM1-prefixed base64url recovery key with 32 r
 The file begins with WMBK, version byte 1, a SHA-256 account/workspace scope digest, a 16-byte key epoch and the master key wrapped under the recovery key. Two fresh 16-byte identifiers and a wrapped per-snapshot project key follow. The encrypted manifest has a big-endian u32 envelope length. Each wrap uses ring AES-256-GCM with a fresh 12-byte nonce and 16-byte tag. Associated data covers the preceding header bytes up to the envelope, excluding the manifest length. The manifest contains a SHA-256 ciphertext digest, the big-endian u64 plaintext size and a fresh age PQ identity. The body is zlib-compressed book JSON encrypted with the [age Rust library](https://docs.rs/age/0.13.0/age/). Restore verifies the envelopes, body, size and book format before publishing a new file without overwriting an existing one.
 
 File sizes and repeated scope and key epochs are observable. These are independent local snapshots without a trusted sequence. Cloud upload will require rollback protection, key lifecycle and device enrollment review, and an independent review of this format. Keep these archives separate from evidence submissions.
+
+## Automatic recovery and author versions
+
+Use synthetic books in this private preview. Sign in, select an owner workspace with backup coverage, set up a recovery key, and save the book locally. Choose **Enable automatic backups for this book** in Wordmill Cloud settings. Save the book again to start. The book stores a random series ID. A separate local record binds consent to the workspace, installation and file path. A moved book or a new copy requires fresh enrollment.
+
+| Action | Local result | Cloud result for an enabled book |
+|---|---|---|
+| Save or autosave | Normal book save and existing daily recovery history | Changed saves update one rolling recovery copy |
+| History → Save version | Keeps a local version including unsaved edits | Queues an encrypted author version, up to ten per series |
+| Automatic local safety copy before a restore | Local History only | No author version |
+| Stop automatic backups | Keeps the book and local history, discards pending uploads | Existing copies remain subject to retention |
+
+The five-minute check runs while Wordmill has the book open with the enrolled workspace selected. Missed saves are consolidated on reopening. The preview does not run a separate desktop daemon. Local History stays available without Cloud. Without a valid signed entitlement, **Save version** is local only. Versions already queued retry while the book is open. The author queue accepts up to ten pending copies totaling 64 MiB. Keep local files until upload succeeds. A version name stays local. Cloud identifies snapshots by opaque series ID, type, size and time.
+
+Choose **List workspace backups** to restore a version or the rolling copy to a new file with the recovery key. Restoring a copy does not enroll it. The sandbox shares 64 MiB across all workspaces including in-progress uploads. A replacement needs space alongside the previous copy. Only successful commits prune older snapshots. When backup coverage lapses, Cloud stops accepting writes and gives the owner 30 days to restore existing copies after loss of coverage is detected.

@@ -397,6 +397,7 @@ pub struct App {
     import_text: String,
     import_mode: ImportMode,
     settings_open: bool,
+    backups: crate::backups::Backups,
     vault: crate::vault::Panel,
     cloud: crate::cloud::Cloud,
     update_check: updates::Check,
@@ -618,6 +619,7 @@ impl App {
             import_text: String::new(),
             import_mode: ImportMode::Combined,
             settings_open: false,
+            backups: Default::default(),
             vault: Default::default(),
             cloud: Default::default(),
             update_check: updates::Check::default(),
@@ -740,7 +742,7 @@ impl App {
         if self.settings_open {
             self.settings_window(ctx);
         }
-        if !self.settings_open || self.settings_topic != crate::settings::Topic::Cloud { self.vault.clear(); }
+        if !self.settings_open || self.settings_topic != crate::settings::Topic::Cloud { self.vault.clear(); self.backups.hide(); }
         if self.pdf_open {
             self.pdf_window(ctx);
         }
@@ -815,7 +817,10 @@ impl eframe::App for App {
             crate::theme::apply(&ctx, look.0, look.1);
             self.look_applied = look;
         }
-        if self.shots.is_none() { self.cloud.tick(&ctx); }
+        if self.shots.is_none() {
+            self.cloud.tick(&ctx);
+            self.backups.tick(&ctx,self.cloud.backup_session(),&self.book,self.path.as_deref());
+        }
         self.activity_frame(&ctx);
         self.drive_shots(&ctx);
         self.vi_effects(&ctx);

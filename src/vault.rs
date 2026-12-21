@@ -71,7 +71,7 @@ fn recovery(text: &str) -> Result<Secret> {
     }
     Ok(bytes)
 }
-fn scope(account: &str, workspace: &str) -> String {
+pub(crate) fn scope(account: &str, workspace: &str) -> String {
     B64.encode(digest(
         &SHA256,
         format!("wordmill.backup.v1/{account}/{workspace}").as_bytes(),
@@ -149,12 +149,17 @@ impl Vault {
         Ok(())
     }
     fn encrypt(&self, plain: &[u8]) -> Result<Vec<u8>> {
+        self.encrypt_bound(plain, &random(32)?)
+    }
+    fn encrypt_bound(&self, plain: &[u8], ids: &[u8]) -> Result<Vec<u8>> {
+        if ids.len() != 32 {
+            return Err(FAILED);
+        }
         if plain.len() > LIMIT {
             return Err("This preview supports manuscripts up to 64 MiB.");
         }
         let mut archive = self.header.clone();
-        // Standalone snapshots have independent project and object identifiers.
-        archive.extend_from_slice(&random(32)?);
+        archive.extend_from_slice(ids);
         let project = random(32)?;
         archive.extend(seal(&self.master, &archive, &project)?);
         let identity = Identity::generate();
@@ -222,6 +227,58 @@ fn write_new(path: &Path, data: &[u8]) -> Result<()> {
     tmp.persist_noclobber(path).map_err(|_| IO)?;
     Ok(())
 }
+pub(crate) fn new_id() -> Result<String> {
+    Ok(random(16)?.iter().map(|b| format!("{b:02x}")).collect())
+}
+fn binding(project: &str, object: &str) -> Result<Vec<u8>> {
+    if [project, object]
+        .iter()
+        .any(|v| v.len() != 32 || !v.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(INVALID);
+    }
+    let ids = format!("{project}{object}");
+    (0..64)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&ids[i..i + 2], 16).map_err(|_| INVALID))
+        .collect()
+}
+pub(crate) fn cloud_snapshot(
+    scope: &str,
+    project: &str,
+    object: &str,
+    book: &crate::model::Book,
+) -> Result<Vec<u8>> {
+    let vault =
+        Vault::load(scope)?.ok_or("Set up a recovery key with Save encrypted backup first.")?;
+    let data = Z::new(serde_json::to_vec(book).map_err(|_| FAILED)?);
+    vault.encrypt_bound(&data, &binding(project, object)?)
+}
+pub(crate) fn bound(data: &[u8], scope: &str, project: &str, object: &str) -> Result<()> {
+    if data.len() < HEADER + 32
+        || !data.starts_with(MAGIC)
+        || B64.encode(&data[5..37]) != scope
+        || data[HEADER..HEADER + 32] != binding(project, object)?
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+pub(crate) fn cloud_restore(
+    data: &[u8],
+    scope: &str,
+    project: &str,
+    object: &str,
+    code: &str,
+    out: &Path,
+) -> Result<()> {
+    bound(data, scope, project, object)?;
+    restore_bytes(data, out, code)
+}
+pub(crate) fn ready(scope: &str) -> Result<bool> {
+    Ok(Vault::load(scope)?.is_some())
+}
+
 fn restore(source: &Path, out: &Path, code: &str) -> Result<()> {
     let mut buf = Vec::new();
     std::fs::File::open(source)
@@ -229,7 +286,10 @@ fn restore(source: &Path, out: &Path, code: &str) -> Result<()> {
         .take(MAX_ARCHIVE as u64 + 1)
         .read_to_end(&mut buf)
         .map_err(|_| INVALID)?;
-    let plain = decrypt(&buf, code)?;
+    restore_bytes(&buf, out, code)
+}
+fn restore_bytes(buf: &[u8], out: &Path, code: &str) -> Result<()> {
+    let plain = decrypt(buf, code)?;
     crate::model::parse_book(std::str::from_utf8(&plain).map_err(|_| INVALID)?)
         .map_err(|_| INVALID)?;
     write_new(out, &plain)
@@ -262,7 +322,7 @@ fn generate() -> Result<Z<String>> {
     B64.encode_string(random(32)?.as_slice(), &mut text);
     Ok(text)
 }
-fn pick_save(ext: &str, default: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn pick_save(ext: &str, default: &str) -> Option<std::path::PathBuf> {
     let mut out = rfd::FileDialog::new()
         .add_filter(ext, &[ext])
         .set_file_name(default)
@@ -333,6 +393,7 @@ impl Panel {
                                     return;
                                 }
                                 snapshot.format_version = crate::model::FORMAT_VERSION;
+                                snapshot.backup_series = None;
                                 self.start(ui.ctx(), move || {
                                     let plain =
                                         Z::new(serde_json::to_vec(&snapshot).map_err(|_| FAILED)?);
@@ -445,7 +506,7 @@ impl Panel {
         };
     }
 }
-fn secret_field(ui: &mut egui::Ui, code: &mut Z<String>) {
+pub(crate) fn secret_field(ui: &mut egui::Ui, code: &mut Z<String>) {
     ui.add(
         egui::TextEdit::singleline(&mut **code)
             .password(true)
@@ -453,6 +514,17 @@ fn secret_field(ui: &mut egui::Ui, code: &mut Z<String>) {
             .desired_width(f32::INFINITY)
             .hint_text("WM1-…"),
     );
+}
+
+#[cfg(test)]
+pub(crate) fn sample_archive(scope: &str, book: &str, id: &str) -> (Z<String>, Vec<u8>) {
+    let code = generate().unwrap();
+    let vault = Vault::create(scope, &code).unwrap();
+    let body = serde_json::to_vec(&crate::model::Book::default()).unwrap();
+    let bytes = vault
+        .encrypt_bound(&body, &binding(book, id).unwrap())
+        .unwrap();
+    (code, bytes)
 }
 
 #[cfg(test)]

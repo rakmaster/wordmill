@@ -398,6 +398,23 @@ impl Cloud {
             ctx.request_repaint_after(Duration::from_secs(30));
         }
     }
+    pub fn backup_session(&self) -> Option<crate::backups::Access> {
+        let session = self.session.as_ref()?;
+        let s = &session.snapshot;
+        if !s.current(now()) {
+            return None;
+        }
+        let workspace = s
+            .workspaces
+            .iter()
+            .find(|w| w.id == self.selected && w.owner)?;
+        Some(crate::backups::Access {
+            token: session.access.clone(),
+            scope: crate::vault::scope(&s.account, &workspace.id),
+            workspace: workspace.id.clone(),
+            write: s.covered(&workspace.id, "backup.encrypted", now()),
+        })
+    }
     pub fn backup_owner(&self) -> Option<(&str, &str)> {
         let snapshot = &self.session.as_ref()?.snapshot;
         let w = snapshot
@@ -412,7 +429,7 @@ impl Cloud {
         ui.strong(
             "Cloud is optional. Writing and exporting your manuscript in Wordmill stay free.",
         );
-        ui.label("Private preview · Test subscriptions only. Connecting checks your plan. No manuscripts are uploaded.");
+        ui.label("Private preview · Test subscriptions only. Sign-in checks your plan. Only books you enable are backed up, encrypted on this device.");
         ui.add_space(10.);
         if !self.message.is_empty() {
             ui.label(&self.message);
@@ -462,7 +479,7 @@ impl Cloud {
                         if !any {
                             ui.label("No active Cloud Base coverage.");
                         } else {
-                            ui.weak("Plan coverage only. Automatic backups and recording are off.");
+                            ui.weak("Choose backups separately for each book. Provenance recording is off.");
                         }
                     } else {
                         ui.label("Choose an available workspace.");
@@ -592,5 +609,40 @@ mod tests {
             Err(REVOKED)
         ));
         assert!(!checked.unwrap().workspaces.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires private preview approval and stores one synthetic encrypted book"]
+    fn preview_encrypted_backup() {
+        let mut body = authorize_in(random().unwrap(), None, |url| {
+            println!("Open {url}");
+            Ok(())
+        })
+        .unwrap();
+        let nonce = random().unwrap();
+        body["nonce"] = json!(nonce);
+        let reply: Reply = post(body).unwrap().body_mut().read_json().unwrap();
+        let snapshot = verify(&reply, &nonce, None, KEY, now()).unwrap();
+        let selected = snapshot
+            .workspaces
+            .iter()
+            .find(|w| w.name == "Personal" && w.owner)
+            .unwrap()
+            .id
+            .clone();
+        let cloud = Cloud {
+            selected,
+            session: Some(Session {
+                snapshot,
+                access: reply.access,
+            }),
+            ..Default::default()
+        };
+        let result = crate::backups::preview_check(cloud.backup_session().unwrap());
+        assert!(
+            post(json!({"action":"logout","refresh":reply.refresh,"nonce":random().unwrap()}))
+                .is_ok()
+        );
+        result.unwrap();
     }
 }

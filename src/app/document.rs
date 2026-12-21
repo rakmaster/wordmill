@@ -168,6 +168,7 @@ impl App {
         self.book.format_version = crate::model::FORMAT_VERSION;
         match crate::model::write_book_file(&path, &self.book) {
             Ok(()) => {
+                self.backups.saved();
                 self.path = Some(path);
                 self.dirty = false;
                 // Saving is when spelling and grammar are checked again.
