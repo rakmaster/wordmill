@@ -398,6 +398,14 @@ impl Cloud {
             ctx.request_repaint_after(Duration::from_secs(30));
         }
     }
+    pub fn witness_access(&self) -> Option<crate::provenance::witness::Access> {
+        let session = self.session.as_ref()?;
+        let s = &session.snapshot;
+        let w = s.workspaces.iter().find(|w| w.owner && w.id == self.selected)?;
+        let t = now();
+        (s.covered(&w.id,"provenance.record",t) && s.covered(&w.id,"provenance.witness",t))
+            .then(|| crate::provenance::witness::Access { token: session.access.clone(), workspace: w.id.clone() })
+    }
     pub fn recording_scope(&self) -> Option<String> {
         let s = &self.session.as_ref()?.snapshot;
         let w = s.workspaces.iter().find(|w| w.owner && w.id == self.selected)?;

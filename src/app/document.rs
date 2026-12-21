@@ -172,6 +172,7 @@ impl App {
                 self.backups.saved();
                 if self.path.as_ref() == Some(&path) {
                     self.recorder.tick(self.cloud.recording_scope(), Some(&path), &self.book);
+                    self.recorder.witness_coverage(self.cloud.witness_access().is_some());
                     self.recorder.saved(&self.book);
                 } else {
                     self.recorder = Default::default();

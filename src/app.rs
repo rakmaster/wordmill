@@ -822,6 +822,7 @@ impl eframe::App for App {
         if self.shots.is_none() {
             self.cloud.tick(&ctx);
             self.recorder.tick(self.cloud.recording_scope(), self.path.as_deref(), &self.book);
+            if self.recorder.witness_tick(&ctx, &self.cloud) { self.backups.saved(); }
             self.backups.tick(&ctx,self.cloud.backup_session(),&self.book,self.path.as_deref());
         }
         self.activity_frame(&ctx);

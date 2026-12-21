@@ -1,5 +1,6 @@
 //! Encrypted OMP H1 revisions and optional S1 activity.
 mod activity;
+pub(crate) mod witness;
 use crate::{
     model::{Book, Node, NodeId},
     vault,
@@ -130,6 +131,8 @@ struct Journal {
     paused: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sessions: Vec<activity::Row>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    witness: Option<witness::Chain>,
 }
 impl Journal {
     fn baseline(b: &Bodies) -> Result<Self> {
@@ -144,6 +147,7 @@ impl Journal {
             fingerprint: fingerprint(b),
             paused: false,
             sessions: vec![],
+            witness: None,
         })
     }
     fn append(&mut self, b: &Bodies, events: Vec<Edit>) -> Result<()> {
@@ -220,6 +224,9 @@ impl Journal {
             if length != r.length {
                 return Err(BAD_HISTORY);
             }
+        }
+        if let Some(c) = &self.witness {
+            c.validate()?;
         }
         self.validate_sessions()
     }
@@ -303,7 +310,10 @@ fn snapshot_at(
         }
         Journal::read(file, &read_key()?)?
     };
-    let source_head = j.revisions.last().ok_or(BAD_HISTORY)?.id.clone();
+    let mut source_head = j.revisions.last().ok_or(BAD_HISTORY)?.id.clone();
+    if let Some(c) = &j.witness {
+        source_head.push_str(&c.cache_tag());
+    }
     let actual = bodies(book);
     if j.fingerprint != fingerprint(&actual) {
         if recorder.is_none() && !j.paused && file.with_extension("on").exists() {
@@ -407,6 +417,7 @@ struct Session {
     current: Bodies,
     pending: Vec<Edit>,
     capture: activity::Capture,
+    worker: witness::Worker,
 }
 impl Session {
     fn start(file: PathBuf, book: &Book) -> Result<Self> {
@@ -446,8 +457,11 @@ impl Session {
             current,
             pending: vec![],
             capture: Default::default(),
+            worker: Default::default(),
             _lock: lock,
         };
+        session.worker.enabled =
+            fs::read(session.file.with_extension("witness")).is_ok_and(|v| v == b"1");
         session.capture.enabled =
             fs::read(session.file.with_extension("s1")).is_ok_and(|v| v == b"1");
         if write {
@@ -468,7 +482,7 @@ impl Session {
         let actual = bodies(book);
         // Never infer typing from unobserved changes (imports, bulk edits, restores).
         let mismatch = fingerprint(&actual) != fingerprint(&self.current);
-        if self.pending.is_empty() && !self.capture.staged && !mismatch {
+        if self.pending.is_empty() && !self.capture.staged && !mismatch && !self.worker.enabled {
             return Ok(());
         }
         self.flush_edits()?;
@@ -477,6 +491,7 @@ impl Session {
             self.journal.append(&actual, vec![Edit::gap()])?
         }
         self.current = actual;
+        self.checkpoint_save(book)?;
         self.persist()?;
         self.capture.staged = false;
         Ok(())
@@ -634,6 +649,7 @@ impl Recorder {
                 current,
                 pending: vec![],
                 capture: Default::default(),
+                worker: Default::default(),
             }),
             ..Default::default()
         }
@@ -650,6 +666,7 @@ impl Recorder {
     }
     pub fn status(&self, ui: &mut egui::Ui) {
         if let Some(s) = &self.session {
+            s.witness_status(ui);
             ui.label(if s.capture.enabled {
                 "Recording locally · S1"
             } else {
@@ -664,6 +681,7 @@ impl Recorder {
         &mut self,
         ui: &mut egui::Ui,
         scope: Option<String>,
+        witness_covered: bool,
         path: Option<&Path>,
         book: &mut Book,
         dirty: &mut bool,
@@ -676,6 +694,9 @@ impl Recorder {
             return;
         };
         if let Some(s) = &mut self.session {
+            if let Err(e) = s.witness_ui(ui, witness_covered) {
+                self.error = Some(e);
+            }
             if let Err(e) = s.activity_ui(ui) {
                 self.error = Some(e);
             }
@@ -702,7 +723,7 @@ impl Recorder {
                 counts.get("unknown").unwrap_or(&0),
                 counts.get("restored").unwrap_or(&0)
             ));
-            ui.weak("These counts include edits later removed. Existing text is excluded. A gap marks changes outside recording. This history has no independent timestamps yet.");
+            ui.weak("These counts include edits later removed. Existing text is excluded. A gap marks changes outside recording. A signed checkpoint dates receipt of a draft commitment. Session dates come from your device.");
             ui.label("Save the book before pausing. Resuming marks a gap and begins a new session with the next edit.");
             if ui.button("Pause recording").clicked() {
                 if fs::remove_file(s.file.with_extension("on")).is_err() {
@@ -713,7 +734,7 @@ impl Recorder {
             }
         } else {
             ui.label("Record edit counts and input sources when this book is saved. Existing text starts as a baseline. Wordmill adds a random ID to the book and resumes automatically on this device at this location.");
-            ui.label("Only use sample books. Cloud backups for this book in this workspace include the encrypted journal. Without backups, losing the device key loses the history. No text, keystrokes or clipboard contents are stored in the journal. No witness submissions yet.");
+            ui.label("Only use sample books. Cloud backups for this book in this workspace include the encrypted journal. Without backups, losing the device key loses the history. No text, keystrokes or clipboard contents are stored in the journal. Witness submissions require a separate choice.");
             if ui
                 .button("Enable or resume recording for this book")
                 .clicked()
@@ -808,6 +829,7 @@ mod tests {
             current,
             pending: vec![],
             capture: Default::default(),
+            worker: Default::default(),
         };
         for (text, input) in [
             ("!", Event::Text("!".into())),
