@@ -9,6 +9,7 @@ use super::{App, Filter, History, Pending};
 
 impl App {
     pub(super) fn load_book(&mut self, book: Book, path: Option<PathBuf>) {
+        self.recorder = Default::default();
         self.activity = Default::default();
         self.message.clear();
         // Drop the old receivers too. Cancel alone cannot recall a result already
@@ -169,6 +170,12 @@ impl App {
         match crate::model::write_book_file(&path, &self.book) {
             Ok(()) => {
                 self.backups.saved();
+                if self.path.as_ref() == Some(&path) {
+                    self.recorder.tick(self.cloud.recording_scope(), Some(&path), &self.book);
+                    self.recorder.saved(&self.book);
+                } else {
+                    self.recorder = Default::default();
+                }
                 self.path = Some(path);
                 self.dirty = false;
                 // Saving is when spelling and grammar are checked again.

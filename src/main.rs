@@ -2,6 +2,7 @@ mod diagnostics;
 mod app;
 mod cloud;
 mod vault;
+mod provenance;
 mod backups;
 mod audio;
 mod autosave;

@@ -156,7 +156,7 @@ fn local(scope: &str, path: &Path, id: &str) -> Result<PathBuf> {
         .join("preview-backups")
         .join(format!("{scope}-{key}-{id}")))
 }
-fn store(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn store(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or(STORAGE)?;
     fs::create_dir_all(dir).map_err(|_| STORAGE)?;
     let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|_| STORAGE)?;

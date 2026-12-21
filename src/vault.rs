@@ -24,7 +24,7 @@ const MAX_ARCHIVE: usize = LIMIT + 1024 * 1024;
 const PREFIX: &str = "WM1-";
 type Secret = Z<Vec<u8>>;
 
-fn random(n: usize) -> Result<Secret> {
+pub(crate) fn random(n: usize) -> Result<Secret> {
     let mut bytes = Z::new(vec![0; n]);
     SystemRandom::new().fill(&mut bytes).map_err(|_| FAILED)?;
     Ok(bytes)
@@ -34,7 +34,7 @@ fn aead(key: &[u8]) -> Result<LessSafeKey> {
         UnboundKey::new(&aead::AES_256_GCM, key).map_err(|_| INVALID)?,
     ))
 }
-fn seal(key: &[u8], aad: &[u8], data: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn seal(key: &[u8], aad: &[u8], data: &[u8]) -> Result<Vec<u8>> {
     let mut result = random(12)?.to_vec();
     let mut encrypted = Z::new(data.to_vec());
     aead(key)?
@@ -47,7 +47,7 @@ fn seal(key: &[u8], aad: &[u8], data: &[u8]) -> Result<Vec<u8>> {
     result.extend_from_slice(&encrypted);
     Ok(result)
 }
-fn open(key: &[u8], aad: &[u8], data: &[u8]) -> Result<Secret> {
+pub(crate) fn open(key: &[u8], aad: &[u8], data: &[u8]) -> Result<Secret> {
     let (nonce, cipher) = data.split_at_checked(12).ok_or(INVALID)?;
     let mut bytes = Z::new(cipher.to_vec());
     let len = aead(key)?

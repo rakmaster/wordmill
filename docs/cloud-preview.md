@@ -2,7 +2,7 @@
 
 Cloud is optional. Writing and exporting your manuscript stay free.
 
-Open Settings → Wordmill Cloud and choose **Sign in with browser**. Use the invited Google account and check that Wordmill and the browser show the same eight characters before connecting. Choose a workspace to see its plan. **Refresh subscription** checks again after a billing change. This preview shows sandbox coverage. Sign-in never uploads books, starts backups, records writing or creates evidence exports.
+Open Settings → Wordmill Cloud and choose **Sign in with browser**. Use the invited Google account and check that Wordmill and the browser show the same eight characters before connecting. Choose a workspace to see its plan. **Refresh subscription** checks again after a billing change. This preview shows sandbox coverage. Signing in does not enroll a book. Previously enabled services can resume when coverage is confirmed.
 
 Use **Sign out of Cloud** to disconnect this installation. If this computer is unavailable, open [your account](https://cloud.wordmill.app/account.html) and disconnect its device ID. Reconnect after 30 days. Sign-in requires an unlocked system credential store including Secret Service on Linux. No refresh credential goes in the book or settings file. The app keeps its signed status in memory for up to 15 minutes and rechecks every five minutes. Local writing, history and ordinary exports continue without Cloud.
 
@@ -34,10 +34,22 @@ Use synthetic books in this private preview. Sign in, select an owner workspace 
 | Action | Local result | Cloud result for an enabled book |
 |---|---|---|
 | Save or autosave | Normal book save and existing daily recovery history | Changed saves update one rolling recovery copy |
-| History → Save version | Keeps a local version including unsaved edits | Queues an encrypted author version, up to ten per series |
+| Versions → Save version | Keeps a local version including unsaved edits | Queues an encrypted author version, up to ten per series |
 | Automatic local safety copy before a restore | Local History only | No author version |
 | Stop automatic backups | Keeps the book and local history, discards pending uploads | Existing copies remain subject to retention |
 
 The five-minute check runs while Wordmill has the book open with the enrolled workspace selected. Missed saves are consolidated on reopening. The preview does not run a separate desktop daemon. Local History stays available without Cloud. Without a valid signed entitlement, **Save version** is local only. Versions already queued retry while the book is open. The author queue accepts up to ten pending copies totaling 64 MiB. Keep local files until upload succeeds. A version name stays local. Cloud identifies snapshots by opaque series ID, type, size and time.
 
 Choose **List workspace backups** to restore a version or the rolling copy to a new file with the recovery key. Restoring a copy does not enroll it. The sandbox shares 64 MiB across all workspaces including in-progress uploads. A replacement needs space alongside the previous copy. Only successful commits prune older snapshots. When backup coverage lapses, Cloud stops accepting writes and gives the owner 30 days to restore existing copies after loss of coverage is detected.
+
+## Automatic writing provenance
+
+Use a sample book only. Save it locally, select an owner workspace with recording coverage and open **Settings → Wordmill Cloud → Writing provenance**. Choose **Enable or resume recording for this book**, then save. Look for **Recording locally** in the editor. Backups are a separate choice.
+
+The initial body text forms a baseline. Type a sentence, paste another, then save. Check the saved additions in Cloud settings. These are Unicode character counts for edits, including text you may later remove. Titles, notes, formatting markers and generated separators are excluded. Uncertain input stays unclassified. A save or autosave with no body changes creates no new revision. Choosing **Save version** creates a separate snapshot and does not force a manuscript save.
+
+Save before pausing. Recording resumes automatically for an enabled book at the same path on the same device when the selected workspace has valid signed coverage. A pause, detected loss of access or unobserved change can create a gap. Moving or copying the file requires separate activation and starts a separate history at the new location.
+
+This preview saves a private encrypted journal in the local Wordmill configuration folder, limited to 16 MiB per history. A random ID goes in the book. The journal contains counts, revision relationships and a body fingerprint, without manuscript or clipboard text. Its separate key lives in the system credential store. Cloud backups do not yet include the journal. Losing the key or this device can lose the history. Recording errors leave manuscript saves available.
+
+This is local OMP H1 capture. Independent witness receipts, session reports and portable publisher packages are separate steps. No evidence is sent or shared.

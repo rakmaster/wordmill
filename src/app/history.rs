@@ -472,6 +472,8 @@ impl App {
                 self.manuscript_undo(self.book.clone());
                 crate::editor::forget_text_history(&self.ctx);
                 let mut restored = (*old).clone();
+                restored.recording_id.clone_from(&self.book.recording_id);
+                restored.backup_series.clone_from(&self.book.backup_series);
                 restored.keep_ids_after(&self.book);
                 // The log records what happened, so restoring an older book
                 // keeps today's log, and the restore itself isn't counted.
@@ -479,6 +481,7 @@ impl App {
                 restored.goals.log_on = self.book.goals.log_on;
                 restored.goals.log = std::mem::take(&mut self.book.goals.log);
                 let current = std::mem::replace(&mut self.book, restored);
+                self.recorder.restored(&self.book);
                 if self.log.is_some() {
                     self.log = Some(crate::writing_log::Tracker::starting_now(&self.book));
                 }
@@ -501,6 +504,7 @@ impl App {
             Some(Act::RestoreSection(id, title)) => {
                 let before = self.book.clone();
                 if versions::restore_section(&mut self.book, &old, id) {
+                    self.recorder.restored(&self.book);
                     self.manuscript_undo(before);
                     crate::editor::history::clear(&self.ctx, id);
                     self.dirty = true;

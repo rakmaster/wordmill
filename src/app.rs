@@ -397,6 +397,7 @@ pub struct App {
     import_text: String,
     import_mode: ImportMode,
     settings_open: bool,
+    recorder: crate::provenance::Recorder,
     backups: crate::backups::Backups,
     vault: crate::vault::Panel,
     cloud: crate::cloud::Cloud,
@@ -619,6 +620,7 @@ impl App {
             import_text: String::new(),
             import_mode: ImportMode::Combined,
             settings_open: false,
+            recorder: Default::default(),
             backups: Default::default(),
             vault: Default::default(),
             cloud: Default::default(),
@@ -819,6 +821,7 @@ impl eframe::App for App {
         }
         if self.shots.is_none() {
             self.cloud.tick(&ctx);
+            self.recorder.tick(self.cloud.recording_scope(), self.path.as_deref(), &self.book);
             self.backups.tick(&ctx,self.cloud.backup_session(),&self.book,self.path.as_deref());
         }
         self.activity_frame(&ctx);

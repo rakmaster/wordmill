@@ -36,6 +36,7 @@ impl App {
             goto,
             last_focus,
             fmt_focus,
+            recorder,
             dirty,
             ..
         } = self;
@@ -194,7 +195,11 @@ impl App {
                         .corner_radius(3.0)
                         .inner_margin(egui::Margin::symmetric(editor::PAGE_MARGIN, if focus { 10 } else { 24 }))
                         .show(ui, |ui| {
-                            *dirty |= editor::body_editor(ui, node, &mut env, rows, fmt_focus);
+                            let before = recorder.before_input(node, ui);
+                            if editor::body_editor(ui, node, &mut env, rows, fmt_focus) {
+                                *dirty = true;
+                                recorder.observe(node, before, ui);
+                            }
                             // In vi the page runs on for a screen past the
                             // end, so `zt`, `z.` and Ctrl-e can bring the
                             // last paragraphs up to the top or middle.
@@ -240,6 +245,7 @@ impl App {
 
     pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            self.recorder.status(ui);
             // Counting a long book every frame slows typing; a few times a
             // second is plenty for the status bar.
             let now = ui.input(|i| i.time);
@@ -643,6 +649,35 @@ mod tests {
         assert!(app.book.goals.log_on);
         click(&mut app, "Start sprint");
         assert!(app.sprint.is_some());
+    }
+
+    #[test]
+    fn provenance_follows_body_input() {
+        let ctx = egui::Context::default();
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = App::new(&creation, None, false);
+        app.spell_on = false;
+        app.grammar_on = false;
+        app.book.roots[0].body.clear();
+        let dir = tempfile::tempdir().unwrap();
+        app.recorder = crate::provenance::Recorder::test_session(&app.book, dir.path());
+        let editor = egui::Id::unique(("body", app.book.roots[0].id));
+        let frame = |app: &mut App, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 800.0))),
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.edit_tab(ui, None)).textures_delta.clear();
+        };
+        frame(&mut app, vec![]);
+        ctx.memory_mut(|m| m.request_focus(editor));
+        frame(&mut app, vec![egui::Event::Text("a".into())]);
+        frame(&mut app, vec![egui::Event::Paste("draft".into())]);
+        assert_eq!(app.book.roots[0].body, "adraft");
+        assert_eq!(app.recorder.pending_sources(), ["typed", "pasted"]);
+        app.recorder.saved(&app.book);
+        assert!(app.recorder.pending_sources().is_empty());
     }
 
     #[test]

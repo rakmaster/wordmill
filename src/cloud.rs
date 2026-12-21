@@ -398,6 +398,11 @@ impl Cloud {
             ctx.request_repaint_after(Duration::from_secs(30));
         }
     }
+    pub fn recording_scope(&self) -> Option<String> {
+        let s = &self.session.as_ref()?.snapshot;
+        let w = s.workspaces.iter().find(|w| w.owner && w.id == self.selected)?;
+        s.covered(&w.id, "provenance.record", now()).then(|| crate::vault::scope(&s.account, &w.id))
+    }
     pub fn backup_session(&self) -> Option<crate::backups::Access> {
         let session = self.session.as_ref()?;
         let s = &session.snapshot;
@@ -479,7 +484,7 @@ impl Cloud {
                         if !any {
                             ui.label("No active Cloud Base coverage.");
                         } else {
-                            ui.weak("Choose backups separately for each book. Provenance recording is off.");
+                            ui.weak("Choose backups and provenance recording separately for each book.");
                         }
                     } else {
                         ui.label("Choose an available workspace.");
@@ -553,6 +558,8 @@ mod tests {
         assert!(s.covered("w", "backup.encrypted", 109));
         assert!(!s.covered("w", "backup.encrypted", 110));
         assert!(!s.covered("other", "backup.encrypted", 100));
+        assert!(s.covered("w", "provenance.record", 110));
+        assert!(!s.covered("other", "provenance.record", 110));
         assert!(!s.covered("w", "provenance.record", 1000));
         assert!(check("one", 1000, &cred).is_err());
         assert!(check("other", 100, &cred).is_err());
