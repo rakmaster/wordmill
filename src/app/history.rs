@@ -60,7 +60,24 @@ impl App {
             ui.weak("Save the book to keep versions of it. They're kept in a folder next to the book file.");
             return;
         }
-        ui.label(egui::RichText::new("Save a version").strong());
+        let linked = self.cloud.backup_owner().is_some_and(|(account, workspace)| {
+            self.backups.enrolled(account, workspace, self.path.as_deref(), &self.book)
+        });
+        ui.horizontal(|ui| {
+            ui.strong("Save a version");
+            if self.cloud.backup_owner().is_some() {
+                super::help::tip(ui, self.contextual_help, "versions", if linked {
+                    "Your named version stays beside the book. Check Settings → Wordmill Cloud for upload status. Automatic backups update a separate recovery copy."
+                } else {
+                    "To back up future versions, select the right workspace and enable automatic backups for this book in Settings → Wordmill Cloud. Earlier versions stay local."
+                });
+            }
+        });
+        ui.weak(if linked {
+            "Saves locally and queues an encrypted Cloud copy. Cloud keeps the latest 10 versions."
+        } else {
+            "Saves locally beside this book."
+        });
         let mut save = false;
         let resp = ui.add(
             egui::TextEdit::singleline(&mut self.history.new_name)
@@ -77,6 +94,11 @@ impl App {
             let name = std::mem::take(&mut self.history.new_name);
             if let Some(v) = self.save_version(&name) {
                 self.message = format!("Saved version \u{201C}{}\u{201D}", v.label());
+                match self.backups.save_version(self.cloud.backup_session(), self.path.as_deref(), &self.book, &self.recorder) {
+                    Ok(true) => self.message.push_str(" · encrypted version queued for Cloud"),
+                    Ok(false) => self.message.push_str(" · local only"),
+                    Err(e) => self.history.error = format!("Saved locally. Cloud version was not queued. {e}"),
+                }
                 self.history.selected = Some(v.file);
             }
         }
@@ -86,7 +108,7 @@ impl App {
         ui.separator();
         if self.history.list.is_empty() {
             ui.weak(
-                "No versions yet. Wordmill also keeps one automatically: the book as it was before \
+                "No saved versions yet. Wordmill also keeps a local recovery copy from before \
                  the first save of each day.",
             );
             return;
@@ -106,7 +128,7 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(v.label()).strong());
                             if v.automatic {
-                                ui.label(egui::RichText::new("automatic").small().weak());
+                                ui.label(egui::RichText::new("local recovery").small().weak());
                             }
                         });
                         let delta = now_words as i64 - v.words as i64;
@@ -450,6 +472,8 @@ impl App {
                 self.manuscript_undo(self.book.clone());
                 crate::editor::forget_text_history(&self.ctx);
                 let mut restored = (*old).clone();
+                restored.recording_id.clone_from(&self.book.recording_id);
+                restored.backup_series.clone_from(&self.book.backup_series);
                 restored.keep_ids_after(&self.book);
                 // The log records what happened, so restoring an older book
                 // keeps today's log, and the restore itself isn't counted.
@@ -457,6 +481,7 @@ impl App {
                 restored.goals.log_on = self.book.goals.log_on;
                 restored.goals.log = std::mem::take(&mut self.book.goals.log);
                 let current = std::mem::replace(&mut self.book, restored);
+                self.recorder.restored(&self.book);
                 if self.log.is_some() {
                     self.log = Some(crate::writing_log::Tracker::starting_now(&self.book));
                 }
@@ -479,6 +504,7 @@ impl App {
             Some(Act::RestoreSection(id, title)) => {
                 let before = self.book.clone();
                 if versions::restore_section(&mut self.book, &old, id) {
+                    self.recorder.restored(&self.book);
                     self.manuscript_undo(before);
                     crate::editor::history::clear(&self.ctx, id);
                     self.dirty = true;

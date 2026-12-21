@@ -1,11 +1,20 @@
 [package]
 name = "Wordmill"
-version = "0.12.0"
+version = "0.12.1"
 description = "A desktop novel-writing app with ebook layout and audiobook drafts"
 repository = "https://github.com/rakmaster/wordmill"
 edition = "2024"
 
 [dependencies]
+omp-verify = { git = "https://github.com/rakmaster/open-manuscript-provenance.git", rev = "a2d1c94ede9121d9db8c149a44d134b40b2b9cd1" }
+age = { version = "0.13", default-features = false }
+zeroize = "1.9"
+flate2 = "1.1"
+tempfile = "3.27"
+ring = "0.17"
+url = "2"
+webbrowser = "1"
+keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
 base64 = "0.23.1"
 eframe = "0.37.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }

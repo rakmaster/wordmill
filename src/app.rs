@@ -397,6 +397,10 @@ pub struct App {
     import_text: String,
     import_mode: ImportMode,
     settings_open: bool,
+    recorder: crate::provenance::Recorder,
+    backups: crate::backups::Backups,
+    vault: crate::vault::Panel,
+    cloud: crate::cloud::Cloud,
     update_check: updates::Check,
     /// Messages, running work and redraw counts, for the status bar.
     activity: activity::Activity,
@@ -616,6 +620,10 @@ impl App {
             import_text: String::new(),
             import_mode: ImportMode::Combined,
             settings_open: false,
+            recorder: Default::default(),
+            backups: Default::default(),
+            vault: Default::default(),
+            cloud: Default::default(),
             update_check: updates::Check::default(),
             activity: activity::Activity::default(),
             audio_cache: None,
@@ -736,6 +744,7 @@ impl App {
         if self.settings_open {
             self.settings_window(ctx);
         }
+        if !self.settings_open || self.settings_topic != crate::settings::Topic::Cloud { self.vault.clear(); self.backups.hide(); }
         if self.pdf_open {
             self.pdf_window(ctx);
         }
@@ -809,6 +818,12 @@ impl eframe::App for App {
         if look != self.look_applied {
             crate::theme::apply(&ctx, look.0, look.1);
             self.look_applied = look;
+        }
+        if self.shots.is_none() {
+            self.cloud.tick(&ctx);
+            self.recorder.tick(self.cloud.recording_scope(), self.path.as_deref(), &self.book);
+            if self.recorder.witness_tick(&ctx, &self.cloud) { self.backups.saved(); }
+            self.backups.tick(&ctx,self.cloud.backup_session(),&self.book,self.path.as_deref());
         }
         self.activity_frame(&ctx);
         self.drive_shots(&ctx);

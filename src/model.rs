@@ -924,6 +924,10 @@ pub struct Book {
     /// Format of the file this was read from; set to `FORMAT_VERSION` on save.
     #[serde(default = "format_v1")]
     pub format_version: u32,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub(crate) backup_series: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recording_id: Option<String>,
     pub title: String,
     #[serde(default)]
     pub author: String,
@@ -971,6 +975,8 @@ impl Default for Book {
     fn default() -> Self {
         let mut book = Book {
             format_version: FORMAT_VERSION,
+            backup_series: None,
+            recording_id: None,
             title: "Untitled Novel".into(),
             author: String::new(),
             roots: Vec::new(),

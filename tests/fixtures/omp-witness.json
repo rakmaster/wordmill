@@ -1,0 +1,65 @@
+{
+  "key": "ch-npNf8wFG23_Mi-OKVBEVWqzTFfjrao9_sQhPAJGI",
+  "kid": "8211fa60e21679c9faf0fba2a780fade",
+  "project": "CAgICAgICAgICAgICAgICA",
+  "examples": [
+    {
+      "opening": {
+        "project": "CAgICAgICAgICAgICAgICA",
+        "seq": 1,
+        "nonce": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+        "kind": "draft",
+        "file_hash": "phu-LCaTooecrjgYP61tWcEI7_cRrVYcxo5oEVrzRoo",
+        "stats": null
+      },
+      "request": {
+        "project": "CAgICAgICAgICAgICAgICA",
+        "seq": 1,
+        "previous": null,
+        "commitment": "x8XTXAlltwSKzGcG63R4cOxtUB-BGC61UeiiYOhihMw"
+      },
+      "receipt": {
+        "body": {
+          "version": "0.1",
+          "issuer": "https://manuscriptwitness.org",
+          "kid": "8211fa60e21679c9faf0fba2a780fade",
+          "project": "CAgICAgICAgICAgICAgICA",
+          "seq": 1,
+          "previous": null,
+          "commitment": "x8XTXAlltwSKzGcG63R4cOxtUB-BGC61UeiiYOhihMw",
+          "received": "2026-12-21T12:00:00Z"
+        },
+        "sig": "jzQQGv7LeJ9S9rHAZid86TCIIm7W6xEJ61_87sWlk_KVRMaOD9gG120AU3TJ2sEQex3fDxp_-dNs-0skDFz-DA"
+      }
+    },
+    {
+      "opening": {
+        "project": "CAgICAgICAgICAgICAgICA",
+        "seq": 2,
+        "nonce": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+        "kind": "draft",
+        "file_hash": "TQRVtjN9agtHaLfHEF7a6_OWNikp9wu45V_2Cc6JRJk",
+        "stats": null
+      },
+      "request": {
+        "project": "CAgICAgICAgICAgICAgICA",
+        "seq": 2,
+        "previous": "IYSqUPy5P4lHoc67STVAqa9CxU-z1i1ad3tYk2qKeUI",
+        "commitment": "Heim-B5NsOrsbwjKXTSH8cWSI4Im9dARDLTDdn0W0CM"
+      },
+      "receipt": {
+        "body": {
+          "version": "0.1",
+          "issuer": "https://manuscriptwitness.org",
+          "kid": "8211fa60e21679c9faf0fba2a780fade",
+          "project": "CAgICAgICAgICAgICAgICA",
+          "seq": 2,
+          "previous": "IYSqUPy5P4lHoc67STVAqa9CxU-z1i1ad3tYk2qKeUI",
+          "commitment": "Heim-B5NsOrsbwjKXTSH8cWSI4Im9dARDLTDdn0W0CM",
+          "received": "2026-12-21T12:15:00Z"
+        },
+        "sig": "wIbgaxnNGAV4aqrRwGApRwGQgtevCvmZtDHqzOLorgjd2LcXK-cixyQ1YNCxFfQNk5AdxKjyblOBxafIxcBWCg"
+      }
+    }
+  ]
+}

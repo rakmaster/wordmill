@@ -9,6 +9,7 @@ use super::{App, Filter, History, Pending};
 
 impl App {
     pub(super) fn load_book(&mut self, book: Book, path: Option<PathBuf>) {
+        self.recorder = Default::default();
         self.activity = Default::default();
         self.message.clear();
         // Drop the old receivers too. Cancel alone cannot recall a result already
@@ -156,6 +157,7 @@ impl App {
                 }
                 Ok(None) => "",
                 Err(e) => {
+                    crate::diagnostics::report(crate::diagnostics::Event::History);
                     self.history.error = e;
                     " \u{b7} couldn\u{2019}t keep a version (see History)"
                 }
@@ -167,6 +169,14 @@ impl App {
         self.book.format_version = crate::model::FORMAT_VERSION;
         match crate::model::write_book_file(&path, &self.book) {
             Ok(()) => {
+                self.backups.saved();
+                if self.path.as_ref() == Some(&path) {
+                    self.recorder.tick(self.cloud.recording_scope(), Some(&path), &self.book);
+                    self.recorder.witness_coverage(self.cloud.witness_access().is_some());
+                    self.recorder.saved(&self.book);
+                } else {
+                    self.recorder = Default::default();
+                }
                 self.path = Some(path);
                 self.dirty = false;
                 // Saving is when spelling and grammar are checked again.
@@ -176,12 +186,14 @@ impl App {
                 true
             }
             Err(e) if automatic => {
+                crate::diagnostics::report(crate::diagnostics::Event::Autosave);
                 self.message = format!(
                     "Couldn\u{2019}t save automatically: {e}. Your changes are still here; use Save to try again."
                 );
                 false
             }
             Err(e) => {
+                crate::diagnostics::report(crate::diagnostics::Event::Save);
                 self.message = format!("Save failed: {e}");
                 false
             }
@@ -192,7 +204,7 @@ impl App {
     /// so saving asks for a new file instead of overwriting it and dropping
     /// whatever this version doesn't understand.
     pub(super) fn read_book(&mut self, path: &std::path::Path) -> Result<(), String> {
-        let (book, newer) = crate::model::read_book_file(path)?;
+        let (book, newer) = crate::model::read_book_file(path).inspect_err(|_| crate::diagnostics::report(crate::diagnostics::Event::Open))?;
         self.load_book(book, Some(path.to_path_buf()));
         if newer {
             self.path = None;
