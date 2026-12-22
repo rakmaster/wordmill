@@ -254,6 +254,14 @@ pub(super) struct Worker {
     next: Option<Instant>,
     message: Option<&'static str>,
 }
+// Derive a retry identifier without disclosing the private journal ID.
+fn creation_request(history: &str) -> serde_json::Value {
+    let value = digest(
+        &SHA256,
+        format!("wordmill/witness/create/v1\0{history}").as_bytes(),
+    );
+    serde_json::json!({"create":B64.encode(&value.as_ref()[..16])})
+}
 impl Session {
     pub(super) fn checkpoint_save(&mut self, book: &Book) -> Result<()> {
         if self.worker.enabled && self.worker.covered {
@@ -312,6 +320,11 @@ impl Session {
         }
         let Some(request) = chain.prepare(Utc::now().timestamp())? else {
             return Ok(changed);
+        };
+        let request = if chain.project.is_none() {
+            creation_request(&self.journal.history)
+        } else {
+            request
         };
         // No request leaves until the exact opening is durably encrypted.
         self.persist()?;
@@ -436,6 +449,15 @@ mod tests {
     // Produced by signer/lib/omp.js issueReceipt with a disposable Ed25519 key.
     fn fixture() -> Value {
         serde_json::from_str(include_str!("../../tests/fixtures/omp-witness.json")).unwrap()
+    }
+    #[test]
+    fn stable_private_project_retry_id() {
+        let journal = id().unwrap();
+        let request = creation_request(&journal);
+        assert_eq!(request, creation_request(&journal));
+        assert_ne!(request, creation_request(&id().unwrap()));
+        assert_ne!(request["create"], journal);
+        assert!(binary(request["create"].as_str().unwrap(), 16));
     }
     #[test]
     fn issuer_interop_and_exact_retry() {
