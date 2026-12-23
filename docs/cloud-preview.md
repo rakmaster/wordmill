@@ -52,7 +52,7 @@ Use synthetic books in this private preview. Sign in, select an owner workspace 
 
 The five-minute check runs while Wordmill has the book open with the enrolled workspace selected. Missed saves are consolidated on reopening. The preview does not run a separate desktop daemon. Local History stays available without Cloud. Without a valid signed entitlement, **Save version** is local only. Versions already queued retry while the book is open. The author queue accepts up to ten pending copies totaling 64 MiB. Keep local files until upload succeeds. A version name stays local. Cloud identifies snapshots by opaque series ID, type, size and time.
 
-Choose **Show Cloud backup history** to restore a version or the rolling copy to a new file with the recovery key. Restoring a copy does not enroll it. Storage limits include in-progress uploads. A replacement needs space alongside the previous copy. Only successful commits prune older snapshots. When backup coverage lapses, Cloud stops accepting writes and gives the owner 30 days to restore existing copies after loss of coverage is detected.
+Open **Cloud backup history** in the book settings or choose **File → Restore → Cloud Backup** to restore a version or the rolling copy to a new file with the recovery key. Restoring a copy does not enroll it. Storage limits include in-progress uploads. A replacement needs space alongside the previous copy. Only successful commits prune older snapshots. When backup coverage lapses, Cloud stops accepting writes and gives the owner 30 days to restore existing copies after loss of coverage is detected.
 
 ## Automatic writing provenance
 
@@ -93,11 +93,11 @@ Before sending, Wordmill saves the private opening in the encrypted journal. Tim
 
 Cloud backups made after receipt verification include receipts and private openings. Keep the original drafts if you need to demonstrate their exact contents. An ordinary local .wmbak excludes this journal. Restored books require fresh consent before sending. The private preview has a 10,000 receipt ceiling per history and uses the approved December 2026 issuer key. Key rotation requires a desktop trust update.
 
-## Send a manuscript to a publisher
+## Send a manuscript to an agent or publisher
 
 Use a sample book during the preview. A covered Cloud owner can prepare a package after the first signed checkpoint. Ordinary manuscript exports remain free.
 
-1. Save the book. Under **Settings → Wordmill Cloud → Managed manuscripts → Manage → Provenance tracking**, open **Send a manuscript to a publisher**.
+1. Save the book. Under **Settings → Wordmill Cloud → Managed manuscripts → Manage → Provenance tracking**, open **Send a manuscript to an agent or publisher**.
 2. Decide what to share. The recipient gets the Word file with the byline and all receipt dates for this project. Earlier drafts stay private. Revision history adds character counts, input sources, revision relationships and gaps. Activity adds session dates, active minutes and the revisions in each session. Both choices start off.
 3. Choose **Prepare and request signatures**. Wordmill freezes the files and sends a separate commitment for each one. The receipts date those commitments. Session dates come from the device. Keep signed checkpoints enabled while waiting.
 4. Choose **Verify and save ZIP**. Send the readable ZIP privately. Removing the prepared copy frees space in the current journal. Older backups and any ZIP copies you saved can still contain it.

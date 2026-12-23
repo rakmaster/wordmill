@@ -332,7 +332,7 @@ impl Cloud {
             "issuer":SITE,"audience":"wordmill-desktop-preview","policy":1,"issued":t,
             "expires":t+600,"account":"test","device":"this","email":"author@example.org","nonce":"test",
             "devices":[{"id":"that","refreshed":t}],
-            "workspaces":[{"id":"w","name":"Personal","owner":true,"services":{"provenance.record":t+600,"backup.encrypted":t+600}}]
+            "workspaces":[{"id":"w","name":"Personal","owner":true,"services":{"provenance.record":t+600,"provenance.witness":t+600,"backup.encrypted":t+600}}]
         })).unwrap();
         Cloud {
             connected: true,
@@ -517,94 +517,176 @@ impl Cloud {
                     .as_ref()
                     .is_some_and(|s| s.snapshot.current(now())))
     }
-    pub fn show(&mut self, ui: &mut egui::Ui) {
-        if self.offer() {
-            egui::Frame::group(ui.style()).corner_radius(12.).inner_margin(16.).show(ui, |ui| {
-                ui.heading("Get More from Wordmill");
-                ui.strong("Your writing deserves more than a place to write.");
-                ui.label("You’ve invested countless hours developing characters, building your world and telling your story. Wordmill Cloud helps protect your work and document your creative journey on the road to publication.");
-                ui.label("Choose the services that make sense for you and your writing.");
-                if explore(ui).clicked() { ui.ctx().open_url(egui::OpenUrl::new_tab(SITE)); }
-                ui.strong("Cloud is optional. Writing and exporting your manuscript in Wordmill will stay free.");
-            });
+    pub fn email(&self) -> Option<&str> {
+        self.session.as_ref().map(|s| s.snapshot.email.as_str())
+    }
+    fn sign_in(&mut self, ctx: &egui::Context) {
+        match random() {
+            Ok(state) => {
+                let (tx, rx) = mpsc::channel();
+                self.cancel = Some(tx);
+                self.start(Task::Link(state, rx), ctx)
+            }
+            Err(e) => self.message = e.into(),
         }
-        if !self.message.is_empty() {
+    }
+    pub fn show(&mut self, ui: &mut egui::Ui) {
+        use crate::cloud_style as style;
+        let ctx = ui.ctx().clone();
+        let paid = self.subscribed();
+        let offer = self.offer();
+        let mut logout = false;
+        let mut refresh = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(style::title("Wordmill Cloud"));
+            if paid {
+                style::status(ui, true, "Active");
+            }
+            if offer && let Some(mail) = self.email() {
+                ui.label(format!("{mail}   ·   Free account"));
+            }
+            if self.connected && !offer {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    logout = style::pill(ui, "Sign out", false).clicked();
+                });
+            }
+        });
+        if !self.message.is_empty() && self.message != "Subscription status updated." {
             ui.label(&self.message);
         }
-        let ctx = ui.ctx().clone();
         if let Some(stop) = &self.cancel
             && ui.button("Cancel sign-in").clicked()
         {
             let _ = stop.send(());
         }
-        ui.add_enabled_ui(self.pending.is_none(), |ui| {
-            if self.connected {
-                if let Some(s) = &self.session {
-                    let info = &s.snapshot;
-                    ui.strong(&info.email);
-                    let mut changed = false;
-                    if info.workspaces.len()>1 {
-                        for w in &info.workspaces {
-                            changed |= ui.radio_value(&mut self.selected, w.id.clone(), &w.name).changed();
-                        }
+        if offer {
+            let mut login = false;
+            style::card(ui, |ui| {
+                ui.label(style::title("Get More from Wordmill"));
+                ui.label(
+                    egui::RichText::new("Your writing deserves more than a place to write.")
+                        .size(17.)
+                        .strong()
+                        .color(style::accent(ui)),
+                );
+                ui.label("You’ve invested countless hours developing characters, building your world and telling your story. Wordmill Cloud helps protect your work and document your creative journey on the road to publication.");
+                ui.label("Choose the services that make sense for you and your writing.");
+                ui.add_space(4.);
+                ui.horizontal_wrapped(|ui| {
+                    if explore(ui).clicked() {
+                        ctx.open_url(egui::OpenUrl::new_tab(SITE));
                     }
-                    if !info.current(now()) {
-                        ui.label("Refresh to check your subscription.");
-                    } else if self.subscribed() {
-                        ui.label("Cloud active · Wordmill signs you in automatically until you sign out.");
+                    if self.connected {
+                        logout = style::link(ui, "Sign out of Cloud").clicked();
                     } else {
-                        ui.label("No active subscription.");
+                        ui.label("Already a subscriber?");
+                        login = style::link(ui, "Sign in to Wordmill Cloud").clicked();
                     }
-                    ui.hyperlink_to("Manage your Cloud subscription ↗", "https://cloud.wordmill.app/account.html");
-                    ui.weak("Sign in on the website to change billing or cancel.");
-                    ui.separator();
-                    ui.strong("Registered devices");
-                    ui.label(format!("This device · {} · Connected",info.device.chars().take(8).collect::<String>()));
-                    for device in info.devices.iter().filter(|d|d.id!=info.device) {
-                        ui.horizontal_wrapped(|ui|{
-                            let when=chrono::DateTime::from_timestamp(device.refreshed,0).map(|t|t.with_timezone(&chrono::Local).format("%b %e, %Y, %H:%M").to_string()).unwrap_or_default();
-                            ui.label(format!("Device {} · Last connected {when}",device.id.chars().take(8).collect::<String>()));
-                            ui.hyperlink_to("Disable access on website ↗","https://cloud.wordmill.app/account.html#computers");
+                });
+                ui.add_space(4.);
+                ui.strong("Cloud is optional. Writing and exporting your manuscript in Wordmill will stay free.");
+            });
+            if login && self.pending.is_none() {
+                self.sign_in(&ctx);
+            }
+        }
+        if let Some(s) = &self.session {
+            let info = &s.snapshot;
+            if !offer {
+                ui.strong(&info.email);
+                if info.current(now()) {
+                    ui.label(
+                        "Wordmill signs you in automatically until you sign out on this device.",
+                    );
+                } else {
+                    ui.label("Refresh to check your subscription.");
+                }
+            }
+            if info.workspaces.len() > 1 {
+                ui.horizontal_wrapped(|ui| {
+                    for w in &info.workspaces {
+                        refresh |= ui
+                            .radio_value(&mut self.selected, w.id.clone(), &w.name)
+                            .changed();
+                    }
+                });
+            }
+            let details = |ui: &mut egui::Ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.hyperlink_to(
+                        "Manage your Cloud subscription ↗",
+                        "https://cloud.wordmill.app/account.html",
+                    );
+                    ui.label("Sign in on the website to change billing or cancel.");
+                    refresh |= style::link(ui, "Refresh").clicked();
+                });
+                ui.separator();
+                style::section(ui, "Registered devices");
+                ui.label("To add a device, install Wordmill there and sign in with this account.");
+                style::card(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong("This device");
+                        ui.label(format!(
+                            "ID  {}",
+                            info.device.chars().take(8).collect::<String>()
+                        ));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            style::status(ui, true, "Connected")
+                        });
+                    });
+                    for device in info.devices.iter().filter(|d| d.id != info.device) {
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| {
+                            let when = chrono::DateTime::from_timestamp(device.refreshed, 0)
+                                .map(|t| {
+                                    t.with_timezone(&chrono::Local)
+                                        .format("%b %-d, %Y at %-I:%M %p")
+                                        .to_string()
+                                })
+                                .unwrap_or_default();
+                            ui.strong(format!(
+                                "Device {}",
+                                device.id.chars().take(8).collect::<String>()
+                            ));
+                            ui.label(format!("Last connected {when}"));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                                if style::pill(ui,"Disable access ↗",false).on_hover_text("Choose this device ID on the Cloud website to confirm.").clicked(){
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://cloud.wordmill.app/account.html#computers"));
+                                }
+                            });
                         });
                     }
-                    ui.weak("To register another device, install Wordmill there and sign in with this account.");
-                    if changed {
-                        self.sync(&ctx);
-                    }
-                }
-                if ui.button("Refresh subscription").clicked() {
-                    self.sync(&ctx);
-                }
-                if ui.button("Sign out").clicked() {
-                    self.start(Task::Logout, &ctx);
-                }
-            } else if ui.button("Sign in to Wordmill Cloud").clicked() {
-                match random() {
-                    Ok(state) => {
-                        let (tx, rx) = mpsc::channel();
-                        self.cancel = Some(tx);
-                        self.start(Task::Link(state, rx), &ctx)
-                    }
-                    Err(e) => self.message = e.into(),
-                }
+                });
+            };
+            let mut details = details;
+            if offer {
+                ui.collapsing("Account and devices", details);
+            } else {
+                details(ui);
             }
-            if self.connected {
-                ui.hyperlink_to("View or disable registered devices ↗","https://cloud.wordmill.app/account.html#computers");
+        } else if self.connected && self.pending.is_none() {
+            refresh = style::pill(ui, "Refresh subscription", false).clicked();
+        }
+        if self.pending.is_none() {
+            if logout {
+                self.start(Task::Logout, &ctx);
+            } else if refresh {
+                self.sync(&ctx);
             }
-        });
+        }
     }
 }
 
 pub(crate) fn explore(ui: &mut egui::Ui) -> egui::Response {
     let r = ui.add(
         egui::Button::new(
-            egui::RichText::new("       Explore Wordmill Cloud").color(egui::Color32::WHITE),
+            egui::RichText::new("          Explore Wordmill Cloud").color(egui::Color32::WHITE),
         )
         .min_size(egui::vec2(202., 26.))
         .corner_radius(14.)
         .fill(egui::Color32::from_rgb(146, 62, 32)),
     );
-    let p = r.rect.left_center() + egui::vec2(11., 0.);
+    let p = r.rect.left_center() + egui::vec2(14., 0.);
     let points = [
         (0., 5.),
         (-2., 4.),

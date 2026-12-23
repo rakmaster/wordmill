@@ -1,4 +1,5 @@
 use super::App;
+use crate::cloud_style as style;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 #[derive(serde::Deserialize)]
@@ -81,7 +82,36 @@ fn scope(cloud: &crate::cloud::Cloud) -> Option<String> {
         .recording_scope()
         .or_else(|| cloud.backup_owner().map(|(a, w)| crate::vault::scope(a, w)))
 }
+fn manuscript_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    path: Option<&Path>,
+    record: bool,
+    backup: bool,
+) -> bool {
+    let mut open = false;
+    ui.horizontal_wrapped(|ui| {
+        let w = ui.available_width();
+        style::cell(ui, w * 0.34, |ui| {
+            let label = ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate());
+            if let Some(path) = path {
+                label.on_hover_text(path.display().to_string());
+            }
+        });
+        style::cell(ui, 135., |ui| {
+            style::status(ui, record, if record { "Recording" } else { "Off" })
+        });
+        style::cell(ui, 130., |ui| {
+            style::status(ui, backup, if backup { "On" } else { "Off" })
+        });
+        open = style::link(ui, "Manage ›").clicked();
+    });
+    open
+}
 impl CloudUi {
+    pub(super) fn in_book(&self) -> bool {
+        self.book
+    }
     pub(super) fn manage(&mut self) {
         self.book = true;
     }
@@ -177,18 +207,10 @@ impl App {
         let mut open = None;
         for row in &self.cloud_ui.books {
             ui.push_id(&row.path, |ui| {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.strong(&row.title)
-                        .on_hover_text(row.path.display().to_string());
-                    ui.label(format!(
-                        "Remote backups · {}     Provenance · {}",
-                        if row.backed { "On" } else { "Off" },
-                        if row.recorded { "On" } else { "Off" }
-                    ));
-                    if ui.button("Manage ›").clicked() {
-                        open = Some(row.path.clone());
-                    }
-                });
+                ui.separator();
+                if manuscript_row(ui, &row.title, Some(&row.path), row.recorded, row.backed) {
+                    open = Some(row.path.clone());
+                }
             });
         }
         if let Some(path) = open {
@@ -304,28 +326,38 @@ impl App {
         }
         let mut apply = false;
         let mut skip = false;
-        let response=egui::Modal::new(egui::Id::unique("cloud_enrollment")).show(ctx,|ui|{
-            ui.set_width(460.);
-            ui.heading("Protect your new manuscript");
+        let response=egui::Modal::new(egui::Id::unique("cloud_enrollment")).frame(egui::Frame::window(&ctx.global_style()).inner_margin(26.).corner_radius(16.)).show(ctx,|ui|{
+            ui.set_width(540_f32.min((ctx.content_rect().width()-70.).max(240.)));
+            ui.spacing_mut().item_spacing=egui::vec2(12.,12.);
+            ui.add_space(6.);
+            ui.label(style::title("Protect your new manuscript"));
             ui.label(format!("Choose what to turn on for “{}”.",self.book.title));
-            if self.cloud.backup_owner().is_some(){
-                egui::Frame::group(ui.style()).show(ui,|ui|{
-                    ui.checkbox(&mut self.cloud_ui.backup,"Encrypted remote backups");
-                    ui.label("Keep an extra copy in Cloud. Wordmill encrypts it on this device before uploading.");
+            if self.cloud.recording_scope().is_some(){
+                style::card(ui,|ui|{
+                    ui.checkbox(&mut self.cloud_ui.record,egui::RichText::new("Record book provenance").size(16.).strong());
+                    ui.label(if self.cloud.witness_access().is_some(){
+                        "Record revisions from now on. In book settings, turn on Manuscript Witness to give an agent or publisher independently dated checkpoints."
+                    }else{"Record revisions from this point forward. Earlier writing can’t be added later."});
                 });
             }
-            if self.cloud.recording_scope().is_some(){
-                egui::Frame::group(ui.style()).show(ui,|ui|{
-                    ui.checkbox(&mut self.cloud_ui.record,"Record book provenance");
-                    ui.label("Document your writing sessions and revisions from now on. Earlier writing can’t be added later. In book settings, Manuscript Witness can independently date checkpoints so a publisher can check your writing history.");
+            if self.cloud.backup_owner().is_some(){
+                style::card(ui,|ui|{
+                    ui.checkbox(&mut self.cloud_ui.backup,egui::RichText::new("Encrypted remote backups").size(16.).strong());
+                    ui.label("Keep an extra copy in Cloud. Wordmill encrypts it on this device before uploading. Keep your recovery key somewhere safe.");
                 });
             }
             ui.label("Change either choice later in Settings → Wordmill Cloud → Managed manuscripts.");
-            ui.horizontal(|ui|{
-                skip=ui.button("Not now").clicked();
-                if self.cloud_ui.backup||self.cloud_ui.record { apply=ui.button("Apply choices").clicked(); }
-                else {ui.weak("Keep this manuscript local.");}
+            ui.separator();
+            ui.horizontal_wrapped(|ui|{
+                let selected=self.cloud_ui.backup||self.cloud_ui.record;
+                if selected{skip=style::link(ui,"Not now").clicked();}
+                else{ui.weak("Leave both off to save only on this computer.");}
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                    if selected{apply=style::pill(ui,"Apply choices",true).clicked();}
+                    else{skip=style::pill(ui,"Not now",true).clicked();}
+                });
             });
+            ui.add_space(4.);
         });
         if apply {
             if self.path.is_none() && !self.save(false) {
@@ -387,45 +419,76 @@ impl App {
             self.cloud.show(ui);
             ui.separator();
             if scope(&self.cloud).is_some() {
-                ui.heading("Managed manuscripts");
-                ui.label("Open a book to change its settings on this device. Local files stay on your computer.");
+                let mut add = false;
+                ui.horizontal_wrapped(|ui| {
+                    style::section(ui, "Managed manuscripts");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        add = style::pill(ui, "+ Add manuscript", true).clicked()
+                    });
+                });
+                if self.cloud.witness_access().is_some() {
+                    ui.label("Choose Manage to set up Manuscript Witness, review signed checkpoints or change remote backups.");
+                } else {
+                    ui.label("Manage writing history and remote backups separately for each book.");
+                }
                 let backed = self.cloud.backup_owner().is_some_and(|(a, w)| {
                     self.backups
                         .enrolled(a, w, self.path.as_deref(), &self.book)
                 });
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.strong(&self.book.title);
-                    ui.label(format!(
-                        "Remote backups · {}     Provenance · {}",
-                        if backed { "On" } else { "Off" },
-                        if self.recorder.recording() {
-                            "Recording"
-                        } else {
-                            "Off"
+                style::card(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let width = ui.available_width();
+                        for (name, w) in [
+                            ("Manuscript", width * 0.34),
+                            ("Provenance", 135.),
+                            ("Remote backup", 130.),
+                        ] {
+                            style::cell(ui, w, |ui| {
+                                ui.label(egui::RichText::new(name).size(14.).strong());
+                            });
                         }
-                    ));
-                    if ui
-                        .button(if backed || self.recorder.recording() {
-                            "Manage ›"
-                        } else {
-                            "+ Add manuscript"
-                        })
-                        .clicked()
-                    {
-                        self.cloud_ui.book = true;
-                        self.cloud_ui.notice.clear();
+                    });
+                    if !self.launcher {
+                        ui.separator();
+                        if manuscript_row(
+                            ui,
+                            &self.book.title,
+                            self.path.as_deref(),
+                            self.recorder.recording(),
+                            backed,
+                        ) {
+                            self.cloud_ui.manage();
+                            self.cloud_ui.notice.clear();
+                        }
+                    }
+                    if let Some(id) = scope(&self.cloud) {
+                        self.managed_books(ui, id);
                     }
                 });
-                if let Some(id) = scope(&self.cloud) {
-                    self.managed_books(ui, id);
-                }
-                if ui.button("+ Add another manuscript…").clicked()
+                if add
                     && let Some(path) = rfd::FileDialog::new()
                         .add_filter("Novel", &["novel"])
                         .pick_file()
                 {
-                    self.settings_open = false;
-                    self.request(ui.ctx(), super::Pending::Manage(path));
+                    if self.path.as_ref() == Some(&path) {
+                        self.cloud_ui.manage();
+                    } else {
+                        self.settings_open = false;
+                        self.request(ui.ctx(), super::Pending::Manage(path));
+                    }
+                }
+            }
+            if self.cloud.subscribed() {
+                if style::link(ui, "Local recovery and key settings ›").clicked() {
+                    self.open_settings(Topic::Security);
+                }
+            } else {
+                style::section(ui, "Local recovery");
+                ui.label(
+                    "Use your recovery key to open a protected copy already on this computer.",
+                );
+                if style::pill(ui, "Restore from a local file…", false).clicked() {
+                    self.local_backup_menu(false);
                 }
             }
             if self.cloud.backup_session().is_some() {
@@ -450,35 +513,17 @@ impl App {
                     ui.label("Use File → Restore to recover a book. After coverage ends, you have 30 days to restore Cloud copies.");
                 });
             }
-            ui.strong("Local recovery");
-            if ui.button("Restore from a local file…").clicked() {
-                self.local_backup_menu(false);
-            }
             return;
         }
-        if ui.button("‹ Managed manuscripts").clicked() {
+        if style::link(ui, "‹  Managed manuscripts").clicked() {
             self.cloud_ui.reset_page();
             self.backups.hide();
             return;
         }
-        ui.heading(&self.book.title);
+        ui.label(style::title(&self.book.title));
         if !self.cloud_ui.notice.is_empty() {
             ui.label(&self.cloud_ui.notice);
         }
-        if self.cloud.backup_owner().is_some()
-            && ui.button("Set up or check your recovery key").clicked()
-        {
-            self.open_settings(Topic::Security);
-        }
-        self.backups.show(
-            ui,
-            self.cloud.backup_session(),
-            &mut self.book,
-            self.path.as_deref(),
-            &mut self.dirty,
-            true,
-        );
-
         self.recorder.show(
             ui,
             self.cloud.recording_scope(),
@@ -492,9 +537,37 @@ impl App {
         {
             self.backups.saved();
         }
+        self.backups.show(
+            ui,
+            self.cloud.backup_session(),
+            &mut self.book,
+            self.path.as_deref(),
+            &mut self.dirty,
+            true,
+        );
+
+        ui.horizontal_wrapped(|ui| {
+            if self.cloud.backup_owner().is_some()
+                && style::link(ui, "Security & Recovery ›").clicked()
+            {
+                self.open_settings(Topic::Security);
+            }
+        });
+        if !self.recorder.recording()
+            && !self.cloud.backup_owner().is_some_and(|(a, w)| {
+                self.backups
+                    .enrolled(a, w, self.path.as_deref(), &self.book)
+            })
+        {
+            self.cloud_ui.stop = false;
+            return;
+        }
         ui.separator();
         if !self.cloud_ui.stop {
-            self.cloud_ui.stop = ui.button("Stop Cloud tracking…").clicked();
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Stop Cloud tracking for this book");
+                self.cloud_ui.stop = style::pill(ui, "Stop tracking…", false).clicked();
+            });
         } else {
             ui.label("Stop remote backups and provenance recording for this book on this device? Your local book is unchanged. Existing backups follow their retention schedule.");
             if ui.button("Keep tracking").clicked() {
@@ -590,6 +663,21 @@ mod tests {
         let active = render(&mut app);
         assert!(active.contains("Managed manuscripts") && active.contains("Registered devices"));
         assert!(!active.contains("Explore Wordmill Cloud"));
+        let dir = tempfile::tempdir().unwrap();
+        app.path = Some(dir.path().join("book.novel"));
+        app.cloud_ui.manage();
+        let off = render(&mut app);
+        assert!(off.find("Manuscript Witness").unwrap() < off.find("Remote backups").unwrap());
+        assert!(!off.contains("Stop tracking…"));
+        app.recorder = crate::provenance::Recorder::test_session(&app.book, dir.path());
+        let recording = render(&mut app);
+        assert!(
+            recording
+                .find("Automatically request signed checkpoints")
+                .unwrap()
+                < recording.find("Remote backups").unwrap()
+        );
+        assert!(!recording.contains("Last signed checkpoint"));
         app.perform(&ctx, super::super::Pending::New);
         assert!(app.cloud_ui.prompt.is_some());
         assert!(!app.cloud_ui.record && !app.cloud_ui.backup);

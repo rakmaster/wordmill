@@ -413,6 +413,7 @@ enum Page {
 }
 #[derive(Default)]
 pub struct Panel {
+    key_state: Option<(String, Result<bool>)>,
     pub(crate) completed: Option<String>,
     pub(crate) revision: Option<Receiver<Box<crate::model::Book>>>,
     request: Option<bool>,
@@ -445,6 +446,7 @@ impl Panel {
         self.request = Some(save);
     }
     pub fn clear(&mut self) {
+        self.key_state = None;
         self.completed = None;
         self.revision = None;
         self.request = None;
@@ -472,8 +474,7 @@ impl Panel {
         can_replace: bool,
     ) {
         ui.separator();
-        ui.strong("Recovery key and local backups");
-        ui.label("Save a protected copy of the current book, including notes and embedded images. History and external files are separate. Nothing is uploaded.");
+        use crate::cloud_style as style;
         if let Some(worker) = &self.worker {
             match worker.try_recv() {
                 Ok(result) => self.message = result.unwrap_or_else(|e| e).into(),
@@ -497,27 +498,71 @@ impl Panel {
         self.page = match page {
             Page::Idle => {
                 let request = self.request.take();
+                let mut setup = false;
                 if let Some(scope) = &active {
-                    if ui.button("Verify recovery key").clicked() {
-                        self.message.clear();
-                        return self.page = Some(Page::Verify {
-                            scope: scope.clone(),
-                            code: Z::default(),
-                            replace: false,
-                        });
+                    if self.key_state.as_ref().map(|x| &x.0) != Some(scope) {
+                        self.key_state = Some((scope.clone(), ready(scope)));
                     }
-                    if ui.button("Replace recovery key…").clicked() {
+                    let state = self.key_state.as_ref().unwrap().1;
+                    let mut verify = None;
+                    style::card(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(style::title("Protect your manuscripts"));
+                            style::status(
+                                ui,
+                                state == Ok(true),
+                                match state {
+                                    Ok(true) => "Key set up",
+                                    Ok(false) => "Setup needed",
+                                    Err(_) => "Key unavailable",
+                                },
+                            );
+                        });
+                        ui.label("Your recovery key unlocks encrypted backups if you lose access to this computer.");
+                        ui.label("Keep it in a password manager, separate from your backups.");
+                        ui.label(
+                            egui::RichText::new(
+                                "Wordmill cannot recover a lost key. Never send it to anyone.",
+                            )
+                            .color(style::accent(ui))
+                            .strong(),
+                        );
+                        ui.horizontal_wrapped(|ui| match state {
+                            Ok(true) => {
+                                if style::pill(ui, "Verify recovery key", true).clicked() {
+                                    verify = Some(false);
+                                }
+                                if style::pill(ui, "Replace recovery key", false).clicked() {
+                                    verify = Some(true);
+                                }
+                            }
+                            Ok(false) => {
+                                setup = style::pill(ui, "Set up recovery key", true).clicked()
+                            }
+                            Err(e) => {
+                                ui.label(e);
+                                if style::link(ui, "Try again").clicked() {
+                                    self.key_state = None;
+                                }
+                            }
+                        });
+                    });
+                    if let Some(replace) = verify {
                         self.message.clear();
-                        return self.page = Some(Page::Verify {
+                        self.page = Some(Page::Verify {
                             scope: scope.clone(),
                             code: Z::default(),
-                            replace: true,
+                            replace,
                         });
+                        return;
                     }
                 }
+                style::section(ui, "Local backups");
                 if let Some(scope) = active
-                    && (ui.button("Set up key or save encrypted backup…").clicked()
-                        || request == Some(true))
+                    && (setup
+                        || request == Some(true)
+                        || self.key_state.as_ref().is_some_and(|s| s.1 == Ok(true))
+                            && style::pill(ui, "Save encrypted backup…", false).clicked())
                 {
                     self.message.clear();
                     match Vault::load(&scope) {
@@ -555,7 +600,7 @@ impl Panel {
                         Err(e) => self.message = e.into(),
                     }
                 }
-                if (ui.button("Restore a copy with a recovery key…").clicked()
+                if (style::pill(ui, "Restore from a local file…", false).clicked()
                     || request == Some(false))
                     && let Some(source) = rfd::FileDialog::new()
                         .add_filter("Encrypted Wordmill backup", &["wmbak"])
@@ -577,7 +622,7 @@ impl Panel {
                 mut confirm,
                 mut hidden,
             } => {
-                ui.strong("Save your recovery key");
+                ui.label(style::title("Save your recovery key"));
                 ui.label("Save this key in a password manager, separate from your backups. Anyone with the key and a backup can read that book. Wordmill cannot reset this key. It covers backups made with this workspace key on this device.");
                 if !hidden {
                     ui.add(
@@ -606,6 +651,7 @@ impl Panel {
                                 .and_then(|v| v.save(&scope, previous.as_deref()))
                             {
                                 Ok(()) => {
+                                    self.key_state = None;
                                     if previous.is_none() {
                                         self.completed = Some(scope);
                                     }
@@ -639,23 +685,33 @@ impl Panel {
                 mut code,
                 replace,
             } => {
-                if replace {
-                    ui.strong("Replace your key for future backups on this device?");
-                    ui.label(
-                        "Keep your old key. Older backups still need it. Enter it to continue.",
-                    );
-                } else {
-                    ui.label("Enter the key you saved for backups on this device.");
-                }
-                secret_field(ui, &mut code);
-                if ui
-                    .button(if replace {
-                        "Verify and create replacement"
+                let mut confirm = false;
+                style::card(ui, |ui| {
+                    ui.label(style::title(if replace {
+                        "Replace your recovery key?"
                     } else {
-                        "Verify key"
-                    })
-                    .clicked()
-                {
+                        "Check your saved key"
+                    }));
+                    if replace {
+                        ui.label("Use a new key for future backups on this device. Keep your old key for earlier copies.");
+                        ui.strong("Enter the current key to continue.");
+                    } else {
+                        ui.label("Wordmill checks the key on this computer. This won’t change your backups.");
+                    }
+                    ui.strong("Recovery key");
+                    secret_field(ui, &mut code);
+                    confirm = style::pill(
+                        ui,
+                        if replace {
+                            "Verify and create replacement"
+                        } else {
+                            "Verify key"
+                        },
+                        true,
+                    )
+                    .clicked();
+                });
+                if confirm {
                     match Vault::load(&scope) {
                         Ok(Some(v)) if v.verifies(&code) => {
                             if !replace {

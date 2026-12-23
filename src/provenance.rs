@@ -698,19 +698,75 @@ impl Recorder {
         dirty: &mut bool,
     ) {
         let Some(scope) = scope else { return };
-        ui.separator();
-        ui.strong("Provenance tracking");
+        use crate::cloud_style as style;
         let Some(path) = path else {
             ui.label("Save your book before enabling recording.");
             return;
         };
+        let active = self.session.is_some();
+        let mut toggle = false;
+        style::card(ui, |ui| {
+            toggle = style::row(
+                ui,
+                "Provenance tracking",
+                active,
+                if active {
+                    "Recording revisions on this device."
+                } else {
+                    "Start a record of edits from this point forward."
+                },
+                if active {
+                    "Turn off provenance tracking"
+                } else {
+                    "Turn on provenance tracking"
+                },
+            );
+            if witness_covered
+                || self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.worker.enabled || s.journal.witness.is_some())
+            {
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(style::title("Manuscript Witness"));
+                    let on = self.session.as_ref().is_some_and(|s| s.worker.enabled);
+                    let running = on && witness_covered;
+                    style::status(
+                        ui,
+                        running,
+                        if running {
+                            "Automatic checkpoints on"
+                        } else if on {
+                            "Paused"
+                        } else {
+                            "Checkpoints off"
+                        },
+                    );
+                });
+                if let Some(s) = &mut self.session {
+                    if let Err(e) = s.witness_ui(ui, witness_covered) {
+                        self.error = Some(e);
+                    }
+                } else {
+                    ui.label("Give an agent or publisher independently dated evidence of how your draft developed. Turn on provenance tracking first, then choose signed checkpoints.");
+                }
+            }
+        });
+        if toggle {
+            if active {
+                self.error = self.stop(&scope, path, book).err();
+            } else {
+                let new = book.recording_id.is_none();
+                match self.enable(&scope, path, book) {
+                    Ok(()) => *dirty |= new,
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        }
         if let Some(s) = &mut self.session {
-            if let Err(e) = s.witness_ui(ui, witness_covered) {
-                self.error = Some(e);
-            }
-            if let Err(e) = s.activity_ui(ui) {
-                self.error = Some(e);
-            }
+            ui.collapsing("Writing sessions and revision details",|ui|{
+            if let Err(e)=s.activity_ui(ui){self.error=Some(e);}
             let gaps = s
                 .journal
                 .revisions
@@ -735,27 +791,8 @@ impl Recorder {
                 counts.get("restored").unwrap_or(&0)
             ));
             ui.weak("These counts include edits later removed. Existing text is excluded. A gap marks changes outside recording. A signed checkpoint dates receipt of a draft commitment. Session dates come from your device.");
-            ui.label("Save the book before pausing. Resuming marks a gap and begins a new session with the next edit.");
-            if ui.button("Turn off provenance tracking").clicked() {
-                if fs::remove_file(s.file.with_extension("on")).is_err() {
-                    self.error = Some(STORAGE);
-                } else if let Some(mut s) = self.session.take() {
-                    self.error = s.pause().err();
-                }
-            }
-        } else {
-            ui.label("Record edit counts and input sources when this book is saved. Existing text starts as a baseline. Wordmill adds a random ID to the book and resumes automatically on this device at this location.");
-            ui.label("Only use sample books. Cloud backups for this book in this workspace include the encrypted journal. Without backups, losing the device key loses the history. The journal stores counts. Preparing a publisher package also keeps an encrypted copy of the Word file until you remove the package. Witness submissions require a separate choice.");
-            if ui
-                .button("Turn on provenance tracking")
-                .clicked()
-            {
-                let new = book.recording_id.is_none();
-                match self.enable(&scope, path, book) {
-                    Ok(()) => *dirty |= new,
-                    Err(e) => self.error = Some(e),
-                }
-            }
+            ui.label("Save before pausing. Resuming marks a gap and starts a new session with the next edit.");
+            });
         }
         if let Some(e) = self.error {
             ui.label(e);

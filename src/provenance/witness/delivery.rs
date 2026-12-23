@@ -165,7 +165,7 @@ impl Recorder {
             return false;
         };
         let mut changed = false;
-        ui.collapsing("Send a manuscript to a publisher", |ui| {
+        ui.collapsing("Send a manuscript to an agent or publisher", |ui| {
             match s.publisher(ui, book, dirty) {
                 Ok(b) => changed = b,
                 Err(e) => s.worker.options.message = Some(e),

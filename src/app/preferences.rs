@@ -81,6 +81,8 @@ impl App {
     pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.settings_open;
         let [w, h] = self.settings_size;
+        let cloud = matches!(self.settings_topic, Topic::Cloud | Topic::Security);
+        let bounds = ctx.content_rect().size();
         egui::Window::new("Settings")
             .open(&mut open)
             .collapsible(false)
@@ -88,20 +90,47 @@ impl App {
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ctx.content_rect().center())
             .default_size([w, h])
-            .min_size([560.0, 360.0])
+            .min_size(if cloud {
+                [
+                    980_f32.min((bounds.x - 40.).max(390.)),
+                    720_f32.min((bounds.y - 72.).max(250.)),
+                ]
+            } else {
+                [560., 360.]
+            })
             .show(ctx, |ui| {
                 let size = ui.available_size();
-                self.settings_size = [size.x.round(), size.y.round()];
+                if !cloud {
+                    self.settings_size = [size.x.round(), size.y.round()];
+                }
                 ui.horizontal_top(|ui| {
-                    ui.allocate_ui_with_layout(vec2(190.0, size.y), egui::Layout::top_down(Align::Min), |ui| {
-                        self.settings_topics(ui)
-                    });
+                    ui.allocate_ui_with_layout(
+                        vec2(190.0, size.y),
+                        egui::Layout::top_down(Align::Min),
+                        |ui| self.settings_topics(ui),
+                    );
                     ui.separator();
                     ui.vertical(|ui| {
-                        egui::ScrollArea::vertical().id_salt("settings_page").auto_shrink(false).show(ui, |ui| {
-                            ui.set_max_width(ui.available_width().min(620.0));
-                            self.settings_page(ui);
-                        });
+                        egui::ScrollArea::vertical()
+                            .id_salt((
+                                "settings_page",
+                                self.settings_topic.title(),
+                                self.cloud_ui.in_book(),
+                            ))
+                            .auto_shrink(false)
+                            .show(ui, |ui| {
+                                if cloud {
+                                    ui.spacing_mut().item_spacing = vec2(10., 7.);
+                                    ui.spacing_mut().button_padding = vec2(12., 6.);
+                                    ui.style_mut().text_styles.insert(
+                                        egui::TextStyle::Body,
+                                        egui::FontId::proportional(15.),
+                                    );
+                                } else {
+                                    ui.set_max_width(ui.available_width().min(620.0));
+                                }
+                                self.settings_page(ui);
+                            });
                     });
                 });
             });
@@ -164,7 +193,8 @@ impl App {
 
     fn settings_page(&mut self, ui: &mut egui::Ui) {
         let topic = self.settings_topic;
-        ui.heading(topic.title());
+        if topic==Topic::Security {ui.label(crate::cloud_style::title(topic.title()));}
+        else if topic!=Topic::Cloud {ui.heading(topic.title());}
         ui.add_space(10.0);
         match topic {
             Topic::Editor => {
@@ -262,9 +292,20 @@ impl App {
             }
             Topic::Cloud => self.cloud_settings(ui),
             Topic::Security => {
-                ui.label("Keep your recovery key in a password manager, away from your backups. You’ll need it to restore a book.");
-                self.vault.show(ui,self.cloud.backup_owner(),&self.book,self.path.is_some());
-                if ui.button("Manage registered devices").clicked() { self.open_settings(Topic::Cloud); }
+                if let Some(mail) = self.cloud.email() {
+                    ui.label(mail);
+                }
+                self.vault.show(
+                    ui,
+                    self.cloud.backup_owner(),
+                    &self.book,
+                    self.path.is_some(),
+                );
+                crate::cloud_style::section(ui, "Moving to a new computer?");
+                ui.label("Install Wordmill and sign in with the same account. To open an encrypted backup, enter the key you saved when you made it.");
+                if crate::cloud_style::link(ui, "Manage registered devices ›").clicked() {
+                    self.open_settings(Topic::Cloud);
+                }
             }
             Topic::Updates => {
                 self.update_check.show(ui);
