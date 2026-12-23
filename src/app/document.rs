@@ -9,6 +9,9 @@ use super::{App, Filter, History, Pending};
 
 impl App {
     pub(super) fn load_book(&mut self, book: Book, path: Option<PathBuf>) {
+        self.cloud_ui=Default::default();
+        self.vault.clear();
+        self.backups.hide();
         self.recorder = Default::default();
         self.activity = Default::default();
         self.message.clear();
@@ -178,6 +181,7 @@ impl App {
                     self.recorder = Default::default();
                 }
                 self.path = Some(path);
+                self.remember_manuscript();
                 self.dirty = false;
                 // Saving is when spelling and grammar are checked again.
                 self.check_memo = None;
@@ -250,7 +254,19 @@ impl App {
 
     pub(super) fn perform(&mut self, ctx: &egui::Context, action: Pending) {
         match action {
-            Pending::New => self.load_book(Book::default(), None),
+            Pending::New => {
+                self.load_book(Book::default(), None);
+                self.cloud_ui.prompt(&self.cloud);
+            }
+            Pending::Manage(path) => {
+                if let Err(e)=self.read_book(&path) {
+                    self.message=format!("Open failed: {e}");
+                } else {
+                    crate::recents::push(&mut self.recents,path);
+                    self.open_settings(crate::settings::Topic::Cloud);
+                    self.cloud_ui.manage();
+                }
+            }
             Pending::Open => self.open_dialog(),
             Pending::ImportDocument => self.import_document(),
             Pending::OpenVersion(book, label) => {

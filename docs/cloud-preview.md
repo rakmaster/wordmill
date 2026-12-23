@@ -2,15 +2,27 @@
 
 Cloud is optional. Writing and exporting your manuscript stay free.
 
-Open Settings → Wordmill Cloud and choose **Sign in with browser**. Use the invited Google account and check that Wordmill and the browser show the same eight characters before connecting. Choose a workspace to see its plan. **Refresh subscription** checks again after a billing change. This preview shows sandbox coverage. Signing in does not enroll a book. Previously enabled services can resume when coverage is confirmed.
+Open Settings → Wordmill Cloud and choose **Sign in to Wordmill Cloud**. Use the invited Google account and check that Wordmill and the browser show the same eight characters before connecting. Choose a workspace to see its plan. **Refresh subscription** checks again after a billing change. This preview shows sandbox coverage. Signing in does not enroll a book. Previously enabled services can resume when coverage is confirmed.
 
-Use **Sign out of Cloud** to disconnect this installation. If this computer is unavailable, open [your account](https://cloud.wordmill.app/account.html) and disconnect its device ID. Reconnect after 30 days. Sign-in requires an unlocked system credential store including Secret Service on Linux. No refresh credential goes in the book or settings file. The app keeps its signed status in memory for up to 15 minutes and rechecks every five minutes. Local writing, history and ordinary exports continue without Cloud.
+Use **Sign out** to disconnect this installation. If this computer is unavailable, open [your account](https://cloud.wordmill.app/account.html) and disconnect its device ID. Reconnect after 30 days. Sign-in requires an unlocked system credential store including Secret Service on Linux. No refresh credential goes in the book or settings file. The app keeps its signed status in memory for up to 15 minutes and rechecks every five minutes. Local writing, history and ordinary exports continue without Cloud.
+
+## Choose services for a book
+
+Subscribers can choose encrypted remote backups, provenance tracking, both or neither when creating a manuscript. Both start unchecked. **Not now** keeps the book local. To change your mind, open **Settings → Wordmill Cloud → Managed manuscripts** and choose **Add manuscript** or **Manage**. Existing books may need to be opened once on this device. The local list remembers paths on this computer. Titles and paths stay off the server.
+
+Recording builds a history of revisions. Turn on session recording and Manuscript Witness checkpoints separately to add activity and independently dated evidence for an agent or publisher. The record begins when you enable it.
+
+## Security & Recovery
+
+Choose **Settings → Security & Recovery** to verify your saved recovery key. To replace it, confirm your current key and save the new one. This changes future backups for this account and workspace on this computer. Older backups, including queued copies, still need the previous key.
+
+**File → Restore → Backup** opens a local encrypted file. **Cloud Backup** opens remote history after sign-in. Restore as a new book to recover a separate copy and any attached Cloud writing history. To replace your current revision, review the titles and word count before confirming. Wordmill first keeps a copy in local History. Replacement keeps the open book’s tracking identity and records restored changes when recording is active. Remote replacement is available only for the same backup series.
 
 ## Make an encrypted copy
 
 1. Open a book and choose **Settings → Wordmill Cloud**. Select a workspace you own with encrypted backup coverage.
-2. Choose **Save encrypted backup**. During first use, save the generated recovery key in a password manager under the workspace and computer name. Keep it separate from your backup files. Confirm it by entering the saved key.
-3. Choose **Save encrypted backup** again and pick a new filename. Wordmill saves a local `.wmbak` snapshot. The preview supports up to 64 MiB of serialized book data. The original book, autosaves and local history remain unchanged and readable.
+2. Choose **File → Save As Encrypted Backup**. During first use, save the generated recovery key in a password manager under the workspace and computer name. Keep it separate from your backup files. Confirm it by entering the saved key.
+3. Choose **File → Save As Encrypted Backup** again and pick a new filename. Wordmill saves a local `.wmbak` snapshot. The preview supports up to 64 MiB of serialized book data. The original book, autosaves and local history remain unchanged and readable.
 4. Test **Restore a copy with a recovery key** with the saved key before relying on a backup. Select a private location and a new filename. Open the resulting unencrypted `.novel` copy to verify the contents. Restore works while signed out and after a subscription ends.
 
 The snapshot includes current manuscript content, notes and embedded assets. A local .wmbak excludes writing provenance, version history, external files and app preferences. Making this file does not enable Cloud uploads or synchronize keys between devices. Keep existing backup routines in place.
@@ -29,22 +41,22 @@ File sizes and repeated scope and key epochs are observable. These are independe
 
 ## Automatic recovery and author versions
 
-Use synthetic books in this private preview. Sign in, select an owner workspace with backup coverage, set up a recovery key, and save the book locally. Choose **Enable automatic backups for this book** in Wordmill Cloud settings. Save the book again to start. The book stores a random series ID. A separate local record binds consent to the workspace, installation and file path. A moved book or a new copy requires fresh enrollment.
+Use synthetic books in this private preview. Sign in, select an owner workspace with backup coverage, set up a recovery key, and save the book locally. Choose **Managed manuscripts → Add manuscript → Turn on remote backups** in Wordmill Cloud settings. Save the book again to start. The book stores a random series ID. A separate local record binds consent to the workspace, installation and file path. A moved book or a new copy requires fresh enrollment.
 
 | Action | Local result | Cloud result for an enabled book |
 |---|---|---|
 | Save or autosave | Normal book save and existing daily recovery history | Changed saves update one rolling recovery copy |
 | Versions → Save version | Keeps a local version including unsaved edits | Queues an encrypted author version, up to ten per series |
 | Automatic local safety copy before a restore | Local History only | No author version |
-| Stop automatic backups | Keeps the book and local history, discards pending uploads | Existing copies remain subject to retention |
+| Turn off remote backups | Keeps the book and local history, discards pending uploads | Existing copies remain subject to retention |
 
 The five-minute check runs while Wordmill has the book open with the enrolled workspace selected. Missed saves are consolidated on reopening. The preview does not run a separate desktop daemon. Local History stays available without Cloud. Without a valid signed entitlement, **Save version** is local only. Versions already queued retry while the book is open. The author queue accepts up to ten pending copies totaling 64 MiB. Keep local files until upload succeeds. A version name stays local. Cloud identifies snapshots by opaque series ID, type, size and time.
 
-Choose **List workspace backups** to restore a version or the rolling copy to a new file with the recovery key. Restoring a copy does not enroll it. The sandbox shares 64 MiB across all workspaces including in-progress uploads. A replacement needs space alongside the previous copy. Only successful commits prune older snapshots. When backup coverage lapses, Cloud stops accepting writes and gives the owner 30 days to restore existing copies after loss of coverage is detected.
+Choose **Show Cloud backup history** to restore a version or the rolling copy to a new file with the recovery key. Restoring a copy does not enroll it. Storage limits include in-progress uploads. A replacement needs space alongside the previous copy. Only successful commits prune older snapshots. When backup coverage lapses, Cloud stops accepting writes and gives the owner 30 days to restore existing copies after loss of coverage is detected.
 
 ## Automatic writing provenance
 
-Use a sample book only. Save it locally, select an owner workspace with recording coverage and open **Settings → Wordmill Cloud → Writing provenance**. Choose **Enable or resume recording for this book**, then save. Look for **Recording locally** in the editor. Backups are a separate choice.
+Use a sample book only. Save it locally, select an owner workspace with recording coverage and open **Settings → Wordmill Cloud → Managed manuscripts → Manage → Provenance tracking**. Choose **Turn on provenance tracking**, then save. Look for **Recording locally** in the editor. Backups are a separate choice.
 
 The initial body text forms a baseline. Type a sentence, paste another, then save. Check the saved additions in Cloud settings. These are Unicode character counts for edits, including text you may later remove. Titles, notes, formatting markers and generated separators are excluded. Uncertain input stays unclassified. A save or autosave with no body changes creates no new revision. Choosing **Save version** creates a separate snapshot and does not force a manuscript save.
 
@@ -54,7 +66,7 @@ This preview saves a private encrypted journal in the local Wordmill configurati
 
 ## Optional writing sessions (OMP S1)
 
-With provenance enabled, check **Record writing sessions for this book (OMP S1)** under **Settings → Wordmill Cloud → Writing provenance**. It starts off. Turn it off to keep recording revisions without adding session dates. Earlier summaries remain in the encrypted journal. This choice is local to this workspace, device, book and path. A restored copy requires fresh consent.
+With provenance enabled, check **Record writing sessions for this book (OMP S1)** under **Settings → Wordmill Cloud → Managed manuscripts → Manage → Provenance tracking**. It starts off. Turn it off to keep recording revisions without adding session dates. Earlier summaries remain in the encrypted journal. This choice is local to this workspace, device, book and path. A restored copy requires fresh consent.
 
 Type or paste into the manuscript and save. Expand **Review recorded activity**, then a month and a UTC date. The review lists sessions, session editing minutes and revisions. It also shows additions and removals by source for dated revisions. Coverage counts revisions. Earlier or undated work stays unassigned.
 
@@ -73,7 +85,7 @@ Older book-only copies remain readable. Use a build that supports writing histor
 
 ## Automatic Manuscript Witness checkpoints
 
-Use synthetic books only. With recording and witness coverage active, open **Settings → Wordmill Cloud → Writing provenance**, check **Automatically request signed checkpoints** and save the book. This is a separate choice from session capture and backups. Keep the book open while sending. The editor shows pending or verified status. Settings shows the receipt count and the latest signed UTC receipt time.
+Use synthetic books only. With recording and witness coverage active, open **Settings → Wordmill Cloud → Managed manuscripts → Manage → Provenance tracking**, check **Automatically request signed checkpoints** and save the book. This is a separate choice from session capture and backups. Keep the book open while sending. The editor shows pending or verified status. Settings shows the receipt count and the latest signed UTC receipt time.
 
 The first save requests a project and a signed draft checkpoint. Later changed saves are grouped for 15 minutes after the previous receipt. Only the latest waiting draft is retained alongside any submission already underway. A save hashes the exact pretty-printed book JSON. A new random nonce hides that digest inside the commitment. The Cloud relay forwards project, sequence, previous receipt digest and commitment to Manuscript Witness. It never forwards the book, the plaintext digest, the nonce or session records. The service retains the signed record. A receipt dates acceptance of the commitment. Publisher export binding and RFC 3161 timestamps are separate work.
 
@@ -85,7 +97,7 @@ Cloud backups made after receipt verification include receipts and private openi
 
 Use a sample book during the preview. A covered Cloud owner can prepare a package after the first signed checkpoint. Ordinary manuscript exports remain free.
 
-1. Save the book. Under **Settings → Wordmill Cloud → Writing provenance**, open **Send a manuscript to a publisher**.
+1. Save the book. Under **Settings → Wordmill Cloud → Managed manuscripts → Manage → Provenance tracking**, open **Send a manuscript to a publisher**.
 2. Decide what to share. The recipient gets the Word file with the byline and all receipt dates for this project. Earlier drafts stay private. Revision history adds character counts, input sources, revision relationships and gaps. Activity adds session dates, active minutes and the revisions in each session. Both choices start off.
 3. Choose **Prepare and request signatures**. Wordmill freezes the files and sends a separate commitment for each one. The receipts date those commitments. Session dates come from the device. Keep signed checkpoints enabled while waiting.
 4. Choose **Verify and save ZIP**. Send the readable ZIP privately. Removing the prepared copy frees space in the current journal. Older backups and any ZIP copies you saved can still contain it.

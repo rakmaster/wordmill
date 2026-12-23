@@ -504,6 +504,9 @@ pub struct Recorder {
     session: Option<Session>,
     error: Option<&'static str>,
 }
+pub(crate) fn managed(scope:&str,path:&Path,id:&str)->bool{
+ location(scope,path,id).is_some_and(|f|f.with_extension("on").is_file())
+}
 fn location(scope: &str, path: &Path, book_id: &str) -> Option<PathBuf> {
     let path_hash = hash(path.as_os_str().as_encoded_bytes());
     let binding = hash(format!("v1/{scope}/{path_hash}/{book_id}").as_bytes());
@@ -620,7 +623,15 @@ impl Recorder {
             self.error = Some(e);
         }
     }
-    fn enable(&mut self, scope: &str, path: &Path, book: &mut Book) -> Result<()> {
+    pub fn recording(&self)->bool {self.session.is_some()}
+    pub fn stop(&mut self, scope:&str,path:&Path,book:&Book)->Result<()> {
+        if let Some(file)=book.recording_id.as_deref().and_then(|id|location(scope,path,id)) {
+            if file.with_extension("on").exists(){fs::remove_file(file.with_extension("on")).map_err(|_|STORAGE)?;}
+            if let Some(mut session)=self.session.take(){session.pause()?;}
+        }
+        Ok(())
+    }
+    pub fn enable(&mut self, scope: &str, path: &Path, book: &mut Book) -> Result<()> {
         let book_id = match &book.recording_id {
             Some(s) => s.clone(),
             None => id()?,
@@ -688,7 +699,7 @@ impl Recorder {
     ) {
         let Some(scope) = scope else { return };
         ui.separator();
-        ui.strong("Writing provenance · Private preview");
+        ui.strong("Provenance tracking");
         let Some(path) = path else {
             ui.label("Save your book before enabling recording.");
             return;
@@ -725,7 +736,7 @@ impl Recorder {
             ));
             ui.weak("These counts include edits later removed. Existing text is excluded. A gap marks changes outside recording. A signed checkpoint dates receipt of a draft commitment. Session dates come from your device.");
             ui.label("Save the book before pausing. Resuming marks a gap and begins a new session with the next edit.");
-            if ui.button("Pause recording").clicked() {
+            if ui.button("Turn off provenance tracking").clicked() {
                 if fs::remove_file(s.file.with_extension("on")).is_err() {
                     self.error = Some(STORAGE);
                 } else if let Some(mut s) = self.session.take() {
@@ -736,7 +747,7 @@ impl Recorder {
             ui.label("Record edit counts and input sources when this book is saved. Existing text starts as a baseline. Wordmill adds a random ID to the book and resumes automatically on this device at this location.");
             ui.label("Only use sample books. Cloud backups for this book in this workspace include the encrypted journal. Without backups, losing the device key loses the history. The journal stores counts. Preparing a publisher package also keeps an encrypted copy of the Word file until you remove the package. Witness submissions require a separate choice.");
             if ui
-                .button("Enable or resume recording for this book")
+                .button("Turn on provenance tracking")
                 .clicked()
             {
                 let new = book.recording_id.is_none();

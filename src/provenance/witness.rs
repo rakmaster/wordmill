@@ -363,6 +363,8 @@ impl Session {
             return Ok(());
         }
         ui.separator();
+        ui.strong("Manuscript Witness");
+        ui.label("Give an agent or publisher independently dated evidence of how your draft developed. Only a digital fingerprint is sent for signing.");
         let mut enabled = self.worker.enabled;
         if ui
             .add_enabled(

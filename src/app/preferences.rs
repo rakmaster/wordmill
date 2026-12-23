@@ -125,6 +125,7 @@ impl App {
             let text = egui::RichText::new(topic.title()).size(15.0);
             let row = egui::Button::selectable(self.settings_topic == topic, text).min_size(vec2(180.0, 28.0));
             if ui.add(row).clicked() {
+                self.cloud_ui.reset_page();
                 self.settings_topic = topic;
             }
         }
@@ -259,26 +260,11 @@ impl App {
                 help::tip(ui, self.contextual_help, "audio", "Connect ElevenLabs with your API key to choose voices and generate audio.");
                 self.audio_service_ui(ui);
             }
-            Topic::Cloud => {
-                self.cloud.show(ui);
-                self.recorder.show(ui, self.cloud.recording_scope(), self.cloud.witness_access().is_some(), self.path.as_deref(), &mut self.book, &mut self.dirty);
-                if self.cloud.witness_access().is_some_and(|a| a.export)
-                    && self.recorder.delivery_ui(ui, &self.book, self.dirty) {
-                    self.backups.saved();
-                }
-                if self.cloud.backup_session().is_some() {
-                    ui.collapsing("Cloud backup help", |ui| {
-                        if self.cloud.backup_owner().is_some() {
-                            ui.label("Use a test book in this preview. Save the book, select your workspace and choose Save encrypted backup… to set up a local copy. Store the recovery key separately and confirm it. Wordmill cannot replace it.");
-                            ui.label("Choose Enable automatic backups for this book and save again. Saved changes update one recovery copy every five minutes while the book is open. Choose Versions → Save version to keep a milestone locally and queue an encrypted copy. Cloud keeps the latest ten per book.");
-                        }
-                        ui.label("Cloud copies include the writing history recorded for this book in the same workspace. Restore brings it back encrypted on this device. Open the new book and enable recording to continue with a gap. Local .wmbak files contain only the book.");
-                        ui.label("To recover a book, choose List workspace backups, select a copy and enter its recovery key. Choose Verify and restore… and save the readable book under a new name in a private folder. Cloud restore remains available for 30 days after coverage ends.");
-                        ui.label("For a local .wmbak file, choose Restore a copy with a recovery key… instead.");
-                    });
-                }
-                self.backups.show(ui,self.cloud.backup_session(),&mut self.book,self.path.as_deref(),&mut self.dirty);
-                self.vault.show(ui, self.cloud.backup_owner(), &self.book);
+            Topic::Cloud => self.cloud_settings(ui),
+            Topic::Security => {
+                ui.label("Keep your recovery key in a password manager, away from your backups. You’ll need it to restore a book.");
+                self.vault.show(ui,self.cloud.backup_owner(),&self.book,self.path.is_some());
+                if ui.button("Manage registered devices").clicked() { self.open_settings(Topic::Cloud); }
             }
             Topic::Updates => {
                 self.update_check.show(ui);

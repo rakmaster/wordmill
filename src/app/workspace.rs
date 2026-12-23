@@ -75,6 +75,12 @@ impl App {
 
     fn tab_strip(&mut self, ui: &mut egui::Ui) {
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 33.0), Sense::hover());
+        if self.cloud.offer() && (self.side != Side::Text || row.width() > 407.) {
+            let rect = egui::Rect::from_min_size(egui::pos2(row.right()-204., row.top()+3.), vec2(204.,27.));
+            if ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::cloud::explore(ui)).inner.clicked() {
+                self.open_settings(crate::settings::Topic::Cloud);
+            }
+        }
         if self.side != Side::Text {
             return;
         }

@@ -73,11 +73,9 @@ impl App {
                 });
             }
         });
-        ui.weak(if linked {
-            "Saves locally and queues an encrypted Cloud copy. Cloud keeps the latest 10 versions."
-        } else {
-            "Saves locally beside this book."
-        });
+        if linked {
+            ui.weak("Saved locally and encrypted for Cloud. Cloud keeps the last 10 versions.");
+        }
         let mut save = false;
         let resp = ui.add(
             egui::TextEdit::singleline(&mut self.history.new_name)

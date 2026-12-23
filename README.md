@@ -87,6 +87,8 @@ Wordmill releases from 0.10.3 include a Windows x64 ZIP and a Linux x64 tarball 
 
 Use **Help → Getting Started** to replay the walkthrough or **Help → How-to Guides** for the [online guides](https://wordmill.app/how-to). Use **Help → Report a Problem** to open the public issue form.
 
+**Wordmill Cloud is optional.** Writing and ordinary manuscript export stay free. The [Cloud preview guide](docs/cloud-preview.md) covers encrypted backups, recovery keys, writing provenance and independently dated Manuscript Witness checkpoints.
+
 **Private diagnostics** are off by default. Under **Settings → Updates**, you can opt in to sending the app version, OS family and one fixed category per failure type per session (open, save, autosave, history snapshot, import, export or Rust panic). The app never includes manuscript content, filenames, API keys, raw errors, stack traces or account identifiers. Wordmill Cloud stores aggregate counts and shares them with the team in a private GitHub issue tracker. As with any HTTPS request, the hosting provider can see connection metadata such as your IP address.
 
 A panic leaves an empty marker for the next launch. Forced termination and native crashes that bypass the Rust panic hook are outside coverage. Turning reporting off clears pending reports and stops future sends. Requests already in flight may finish. Delivery is best effort, with no retries.
@@ -211,7 +213,7 @@ Manual save and autosave share the same file writer. It writes to a sibling temp
 | 13 | 0.7.2 | Timeline |
 | 14 | 0.7.3 | Snowflake worksheet |
 | 15 | 0.7.4 through 0.10.3 | Character questionnaires and long-book autosave |
-| 16 | 0.11.0 through 0.12.0 | Connections and secrets |
+| 16 | 0.11.0 through 0.13.0 | Connections and secrets |
 
 Tag ranges refer to published versions that share the same format. The
 compatibility suite uses representative data for each format.
