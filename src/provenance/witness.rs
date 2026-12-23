@@ -362,12 +362,33 @@ impl Session {
         if !covered && !self.worker.enabled && self.journal.witness.is_none() {
             return Ok(());
         }
-        ui.separator();
+        let latest = self
+            .journal
+            .witness
+            .as_ref()
+            .and_then(|c| c.accepted.last());
+        if let Some(last) = latest {
+            crate::cloud_style::status(
+                ui,
+                true,
+                &format!(
+                    "Last signed checkpoint  ·  {}",
+                    crate::cloud_style::date(&last.receipt.body.received)
+                ),
+            );
+        } else if !self.worker.enabled {
+            ui.label("Give agents and publishers independent evidence of when your draft reached each checkpoint.");
+        } else {
+            ui.label("Waiting for the first signed checkpoint. Save your changes to begin.");
+        }
         let mut enabled = self.worker.enabled;
         if ui
             .add_enabled(
                 covered || enabled,
-                egui::Checkbox::new(&mut enabled, "Automatically request signed checkpoints"),
+                egui::Checkbox::new(
+                    &mut enabled,
+                    egui::RichText::new("Automatically request signed checkpoints").strong(),
+                ),
             )
             .changed()
         {
@@ -380,15 +401,10 @@ impl Session {
             self.worker.enabled = enabled;
             self.worker.covered = covered;
         }
-        ui.weak("Save to start. Wordmill sends a private commitment through Cloud to Manuscript Witness, then checks the signed receipt. The service retains the commitment and receipt. Your text and activity stay private. Changed saves are grouped over 15 minutes.");
+        ui.weak(
+            "Only a digital fingerprint goes to Manuscript Witness. Your manuscript stays private.",
+        );
         if let Some(c) = &self.journal.witness {
-            if let Some(last) = c.accepted.last() {
-                ui.label(format!(
-                    "{} signed checkpoints · last received {}",
-                    c.accepted.len(),
-                    last.receipt.body.received
-                ));
-            }
             if c.blocked {
                 ui.label("Stopped. Keep this history and contact support before continuing.");
             } else if c.accepted.len() >= MAX_RECEIPTS {

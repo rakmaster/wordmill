@@ -41,7 +41,14 @@ struct Workspace {
     services: BTreeMap<String, i64>,
 }
 #[derive(Deserialize)]
+struct Device {
+    id: String,
+    refreshed: i64,
+}
+#[derive(Deserialize)]
 struct Snapshot {
+    #[serde(default)]
+    devices: Vec<Device>,
     issuer: String,
     audience: String,
     policy: u32,
@@ -142,11 +149,15 @@ fn write_return_page(out: &mut impl Write) -> std::io::Result<()> {
     let icon = base64::engine::general_purpose::STANDARD
         .encode(include_bytes!("../assets/icon/Wordmill.png"));
     let page = include_str!("cloud-return.html").replace("{{icon}}", &icon);
-    write!(out, "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+    write!(
+        out,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
         Content-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n\
         X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; \
         img-src data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'\r\n\
-        Connection: close\r\n\r\n", page.len())?;
+        Connection: close\r\n\r\n",
+        page.len()
+    )?;
     out.write_all(page.as_bytes())
 }
 fn authorize(state: String, cancel: Receiver<()>) -> Result<Value> {
@@ -314,6 +325,25 @@ pub struct Cloud {
     focused: bool,
 }
 impl Cloud {
+    #[cfg(test)]
+    pub(crate) fn sample_subscription() -> Self {
+        let t = now();
+        let snapshot:Snapshot=serde_json::from_value(json!({
+            "issuer":SITE,"audience":"wordmill-desktop-preview","policy":1,"issued":t,
+            "expires":t+600,"account":"test","device":"this","email":"author@example.org","nonce":"test",
+            "devices":[{"id":"that","refreshed":t}],
+            "workspaces":[{"id":"w","name":"Personal","owner":true,"services":{"provenance.record":t+600,"provenance.witness":t+600,"backup.encrypted":t+600}}]
+        })).unwrap();
+        Cloud {
+            connected: true,
+            selected: "w".into(),
+            session: Some(Session {
+                snapshot,
+                access: String::new(),
+            }),
+            ..Default::default()
+        }
+    }
     fn start(&mut self, task: Task, ctx: &egui::Context) {
         if self.pending.is_some() {
             return;
@@ -370,9 +400,15 @@ impl Cloud {
                     .into();
                     if let Some(s) = &self.session {
                         let spaces = &s.snapshot.workspaces;
-                        if self.selected.is_empty() {
-                            self.selected =
-                                spaces.first().map(|w| w.id.clone()).unwrap_or_default();
+                        if !spaces.iter().any(|w| w.id == self.selected) {
+                            self.selected = spaces
+                                .iter()
+                                .find(|w| {
+                                    w.owner && w.services.values().any(|expiry| *expiry > now())
+                                })
+                                .or_else(|| spaces.first())
+                                .map(|w| w.id.clone())
+                                .unwrap_or_default();
                         }
                     } else {
                         self.selected.clear()
@@ -413,15 +449,26 @@ impl Cloud {
     pub fn witness_access(&self) -> Option<crate::provenance::witness::Access> {
         let session = self.session.as_ref()?;
         let s = &session.snapshot;
-        let w = s.workspaces.iter().find(|w| w.owner && w.id == self.selected)?;
+        let w = s
+            .workspaces
+            .iter()
+            .find(|w| w.owner && w.id == self.selected)?;
         let t = now();
-        (s.covered(&w.id,"provenance.record",t) && s.covered(&w.id,"provenance.witness",t))
-            .then(|| crate::provenance::witness::Access { token: session.access.clone(), workspace: w.id.clone(), export: s.covered(&w.id,"provenance.export",t) })
+        (s.covered(&w.id, "provenance.record", t) && s.covered(&w.id, "provenance.witness", t))
+            .then(|| crate::provenance::witness::Access {
+                token: session.access.clone(),
+                workspace: w.id.clone(),
+                export: s.covered(&w.id, "provenance.export", t),
+            })
     }
     pub fn recording_scope(&self) -> Option<String> {
         let s = &self.session.as_ref()?.snapshot;
-        let w = s.workspaces.iter().find(|w| w.owner && w.id == self.selected)?;
-        s.covered(&w.id, "provenance.record", now()).then(|| crate::vault::scope(&s.account, &w.id))
+        let w = s
+            .workspaces
+            .iter()
+            .find(|w| w.owner && w.id == self.selected)?;
+        s.covered(&w.id, "provenance.record", now())
+            .then(|| crate::vault::scope(&s.account, &w.id))
     }
     pub fn backup_session(&self) -> Option<crate::backups::Access> {
         let session = self.session.as_ref()?;
@@ -450,97 +497,254 @@ impl Cloud {
             .covered(&w.id, "backup.encrypted", now())
             .then_some((&snapshot.account, &w.id))
     }
+    pub fn checking(&self) -> bool {
+        self.connected && self.session.is_none() && self.pending.is_some()
+    }
+    pub fn subscribed(&self) -> bool {
+        self.session.as_ref().is_some_and(|s| {
+            let info = &s.snapshot;
+            let t = now();
+            info.workspaces
+                .iter()
+                .any(|w| w.services.keys().any(|code| info.covered(&w.id, code, t)))
+        })
+    }
+    pub fn offer(&self) -> bool {
+        !self.subscribed()
+            && (!self.connected
+                || self
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.snapshot.current(now())))
+    }
+    pub fn email(&self) -> Option<&str> {
+        self.session.as_ref().map(|s| s.snapshot.email.as_str())
+    }
+    fn sign_in(&mut self, ctx: &egui::Context) {
+        match random() {
+            Ok(state) => {
+                let (tx, rx) = mpsc::channel();
+                self.cancel = Some(tx);
+                self.start(Task::Link(state, rx), ctx)
+            }
+            Err(e) => self.message = e.into(),
+        }
+    }
     pub fn show(&mut self, ui: &mut egui::Ui) {
-        ui.strong(
-            "Cloud is optional. Writing and exporting your manuscript in Wordmill stay free.",
-        );
-        ui.label("Private preview · Test subscriptions only. Sign-in checks your plan. Only books you enable are backed up, encrypted on this device.");
-        ui.add_space(10.);
-        if !self.message.is_empty() {
+        use crate::cloud_style as style;
+        let ctx = ui.ctx().clone();
+        let paid = self.subscribed();
+        let offer = self.offer();
+        let mut logout = false;
+        let mut refresh = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(style::title("Wordmill Cloud"));
+            if paid {
+                style::status(ui, true, "Active");
+            }
+            if offer && let Some(mail) = self.email() {
+                ui.label(format!("{mail}   ·   Free account"));
+            }
+            if self.connected && !offer {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    logout = style::pill(ui, "Sign out", false).clicked();
+                });
+            }
+        });
+        if !self.message.is_empty() && self.message != "Subscription status updated." {
             ui.label(&self.message);
         }
-        let ctx = ui.ctx().clone();
         if let Some(stop) = &self.cancel
             && ui.button("Cancel sign-in").clicked()
         {
             let _ = stop.send(());
         }
-        ui.add_enabled_ui(self.pending.is_none(), |ui| {
-            if self.connected {
-                if let Some(s) = &self.session {
-                    let info = &s.snapshot;
-                    ui.label(format!(
-                        "{} · Device {}",
-                        info.email,
-                        info.device.chars().take(8).collect::<String>()
-                    ));
-                    let mut changed = false;
+        if offer {
+            let mut login = false;
+            style::card(ui, |ui| {
+                ui.label(style::title("Get More from Wordmill"));
+                ui.label(
+                    egui::RichText::new("Your writing deserves more than a place to write.")
+                        .size(17.)
+                        .strong()
+                        .color(style::accent(ui)),
+                );
+                ui.label("You’ve invested countless hours developing characters, building your world and telling your story. Wordmill Cloud helps protect your work and document your creative journey on the road to publication.");
+                ui.label("Choose the services that make sense for you and your writing.");
+                ui.add_space(4.);
+                ui.horizontal_wrapped(|ui| {
+                    if explore(ui).clicked() {
+                        ctx.open_url(egui::OpenUrl::new_tab(SITE));
+                    }
+                    if self.connected {
+                        logout = style::link(ui, "Sign out of Cloud").clicked();
+                    } else {
+                        ui.label("Already a subscriber?");
+                        login = style::link(ui, "Sign in to Wordmill Cloud").clicked();
+                    }
+                });
+                ui.add_space(4.);
+                ui.strong("Cloud is optional. Writing and exporting your manuscript in Wordmill will stay free.");
+            });
+            if login && self.pending.is_none() {
+                self.sign_in(&ctx);
+            }
+        }
+        if let Some(s) = &self.session {
+            let info = &s.snapshot;
+            if !offer {
+                ui.strong(&info.email);
+                if info.current(now()) {
+                    ui.label(
+                        "Wordmill signs you in automatically until you sign out on this device.",
+                    );
+                } else {
+                    ui.label("Refresh to check your subscription.");
+                }
+            }
+            if info.workspaces.len() > 1 {
+                ui.horizontal_wrapped(|ui| {
                     for w in &info.workspaces {
-                        changed |= ui
+                        refresh |= ui
                             .radio_value(&mut self.selected, w.id.clone(), &w.name)
                             .changed();
                     }
-                    let t = now();
-                    if !info.current(t) {
-                        ui.label("Status expired. Refresh to check your plan.");
-                    } else if let Some(w) = info.workspaces.iter().find(|w| w.id == self.selected) {
-                        ui.label(if w.owner {
-                            "Workspace owner"
-                        } else {
-                            "Workspace member"
-                        });
-                        let mut any = false;
-                        for (code, label) in [
-                            ("backup.encrypted", "Encrypted backups"),
-                            ("provenance.record", "Provenance recording"),
-                            ("provenance.witness", "Independent checkpoints"),
-                            ("provenance.export", "Provenance exports"),
-                        ] {
-                            if info.covered(&w.id, code, t) {
-                                any = true;
-                                ui.label(format!("Included · {label}"));
-                            }
-                        }
-                        if !any {
-                            ui.label("No active Cloud Base coverage.");
-                        } else {
-                            ui.weak("Choose backups and provenance recording separately for each book.");
-                        }
-                    } else {
-                        ui.label("Choose an available workspace.");
-                    }
-                    if changed {
-                        self.sync(&ctx);
-                    }
-                }
-                if ui.button("Refresh subscription").clicked() {
-                    self.sync(&ctx);
-                }
-                if ui.button("Sign out of Cloud").clicked() {
-                    self.start(Task::Logout, &ctx);
-                }
-            } else if ui.button("Sign in with browser").clicked() {
-                match random() {
-                    Ok(state) => {
-                        let (tx, rx) = mpsc::channel();
-                        self.cancel = Some(tx);
-                        self.start(Task::Link(state, rx), &ctx)
-                    }
-                    Err(e) => self.message = e.into(),
-                }
+                });
             }
-            ui.hyperlink_to(
-                "Manage Cloud subscription and devices",
-                "https://cloud.wordmill.app/account.html",
-            );
-        });
+            let details = |ui: &mut egui::Ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.hyperlink_to(
+                        "Manage your Cloud subscription ↗",
+                        "https://cloud.wordmill.app/account.html",
+                    );
+                    ui.label("Sign in on the website to change billing or cancel.");
+                    refresh |= style::link(ui, "Refresh").clicked();
+                });
+                ui.separator();
+                style::section(ui, "Registered devices");
+                ui.label("To add a device, install Wordmill there and sign in with this account.");
+                style::card(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong("This device");
+                        ui.label(format!(
+                            "ID  {}",
+                            info.device.chars().take(8).collect::<String>()
+                        ));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            style::status(ui, true, "Connected")
+                        });
+                    });
+                    for device in info.devices.iter().filter(|d| d.id != info.device) {
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| {
+                            let when = chrono::DateTime::from_timestamp(device.refreshed, 0)
+                                .map(|t| {
+                                    t.with_timezone(&chrono::Local)
+                                        .format("%b %-d, %Y at %-I:%M %p")
+                                        .to_string()
+                                })
+                                .unwrap_or_default();
+                            ui.strong(format!(
+                                "Device {}",
+                                device.id.chars().take(8).collect::<String>()
+                            ));
+                            ui.label(format!("Last connected {when}"));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                                if style::pill(ui,"Disable access ↗",false).on_hover_text("Choose this device ID on the Cloud website to confirm.").clicked(){
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab("https://cloud.wordmill.app/account.html#computers"));
+                                }
+                            });
+                        });
+                    }
+                });
+            };
+            let mut details = details;
+            if offer {
+                ui.collapsing("Account and devices", details);
+            } else {
+                details(ui);
+            }
+        } else if self.connected && self.pending.is_none() {
+            refresh = style::pill(ui, "Refresh subscription", false).clicked();
+        }
+        if self.pending.is_none() {
+            if logout {
+                self.start(Task::Logout, &ctx);
+            } else if refresh {
+                self.sync(&ctx);
+            }
+        }
     }
 }
 
+pub(crate) fn explore(ui: &mut egui::Ui) -> egui::Response {
+    let r = ui.add(
+        egui::Button::new(
+            egui::RichText::new("          Explore Wordmill Cloud").color(egui::Color32::WHITE),
+        )
+        .min_size(egui::vec2(202., 26.))
+        .corner_radius(14.)
+        .fill(egui::Color32::from_rgb(146, 62, 32)),
+    );
+    let p = r.rect.left_center() + egui::vec2(14., 0.);
+    let points = [
+        (0., 5.),
+        (-2., 4.),
+        (-3., 1.),
+        (-2., -1.),
+        (0., -2.),
+        (2., -5.),
+        (5., -6.),
+        (8., -5.),
+        (10., -2.),
+        (13., -1.),
+        (15., 2.),
+        (14., 4.),
+        (12., 5.),
+    ];
+    ui.painter().add(egui::Shape::closed_line(
+        points.map(|(x, y)| p + egui::vec2(x, y)).to_vec(),
+        egui::Stroke::new(1.4, egui::Color32::WHITE),
+    ));
+    r
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    #[test]
+    fn cloud_offer_follows_verified_coverage_and_ignores_pending_sign_in() {
+        let t = now();
+        let snapshot:Snapshot=serde_json::from_value(json!({
+            "issuer":SITE,"audience":"wordmill-desktop-preview","policy":1,"issued":t,
+            "expires":t+600,"account":"test","device":"this","email":"author@example.org","nonce":"test",
+            "devices":[{"id":"that","refreshed":t}],
+            "workspaces":[{"id":"w","name":"Personal","owner":true,"services":{"provenance.record":t+60}}]
+        })).unwrap();
+        let mut cloud = Cloud {
+            connected: true,
+            selected: "w".into(),
+            ..Default::default()
+        };
+        assert!(!cloud.offer());
+        cloud.session = Some(Session {
+            snapshot,
+            access: String::new(),
+        });
+        assert!(!cloud.offer());
+        assert!(cloud.recording_scope().is_some());
+        assert!(cloud.backup_owner().is_none());
+        assert!(cloud.witness_access().is_none());
+        cloud.session.as_mut().unwrap().snapshot.workspaces[0]
+            .services
+            .clear();
+        assert!(cloud.offer());
+        assert!(cloud.recording_scope().is_none());
+        assert!(!cloud.backup_session().unwrap().write);
+        cloud.session.as_mut().unwrap().snapshot.expires = t;
+        assert!(!cloud.offer());
+        assert!(cloud.backup_session().is_none());
+    }
     #[test]
     fn return_page_is_self_contained() {
         let mut response = Vec::new();

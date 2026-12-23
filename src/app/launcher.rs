@@ -171,6 +171,7 @@ impl App {
 
         if new_clicked {
             self.load_book(Book::default(), None);
+            self.cloud_ui.prompt(&self.cloud);
         } else if open_clicked {
             self.open_dialog();
         } else if import_clicked {

@@ -118,7 +118,12 @@ impl Vault {
             header: raw[..HEADER].to_vec(),
         }))
     }
-    fn save(&self, scope: &str) -> Result<()> {
+    fn verifies(&self, code: &str) -> bool {
+        recovery(code)
+            .and_then(|key| open(&key, &self.header[..CONTEXT], &self.header[CONTEXT..]))
+            .is_ok_and(|v| v.as_slice() == self.master.as_slice())
+    }
+    fn save(&self, scope: &str, previous: Option<&[u8]>) -> Result<()> {
         // Avoid replacing another setup completed while the confirmation page was open.
         let dir = crate::recents::config_dir().ok_or(STORE)?;
         let lock = std::fs::OpenOptions::new()
@@ -129,10 +134,23 @@ impl Vault {
             .map_err(|_| STORE)?;
         lock.try_lock()
             .map_err(|_| "Another Wordmill window is setting up backups.")?;
-        self.write_entry(scope, &Self::entry(scope)?)
+        self.store_if_current(scope, &Self::entry(scope)?, previous)
     }
+    #[cfg(test)]
     fn write_entry(&self, scope: &str, entry: &keyring::Entry) -> Result<()> {
-        if Self::read_entry(scope, entry)?.is_some() {
+        self.store_if_current(scope, entry, None)
+    }
+    fn store_if_current(
+        &self,
+        scope: &str,
+        entry: &keyring::Entry,
+        previous: Option<&[u8]>,
+    ) -> Result<()> {
+        if Self::read_entry(scope, entry)?
+            .as_ref()
+            .map(|old| old.header.as_slice())
+            != previous
+        {
             return Err("This workspace already has a backup key. Try again.");
         }
         let mut raw = Z::new(Vec::with_capacity(HEADER + 32 + 32));
@@ -335,13 +353,35 @@ pub(crate) fn ready(scope: &str) -> Result<bool> {
 }
 
 fn restore(source: &Path, out: &Path, code: &str) -> Result<()> {
+    restore_bytes(&read_archive(source)?, out, code)
+}
+fn read_archive(source: &Path) -> Result<Vec<u8>> {
     let mut buf = Vec::new();
     std::fs::File::open(source)
         .map_err(|_| INVALID)?
         .take(MAX_ARCHIVE as u64 + 1)
         .read_to_end(&mut buf)
         .map_err(|_| INVALID)?;
-    restore_bytes(&buf, out, code)
+    Ok(buf)
+}
+fn revision(raw: &[u8]) -> Result<Box<crate::model::Book>> {
+    let (book, newer) = crate::model::parse_book(std::str::from_utf8(raw).map_err(|_| INVALID)?)
+        .map_err(|_| INVALID)?;
+    if newer {
+        return Err("Update Wordmill before restoring this book.");
+    }
+    Ok(Box::new(book))
+}
+pub(crate) fn cloud_revision(
+    data: &[u8],
+    scope: &str,
+    project: &str,
+    object: &str,
+    code: &str,
+) -> Result<Box<crate::model::Book>> {
+    bound(data, scope, project, object)?;
+    let plain = decrypt(data, code)?;
+    revision(unpack(&plain)?.0)
 }
 fn restore_bytes(buf: &[u8], out: &Path, code: &str) -> Result<()> {
     let plain = decrypt(buf, code)?;
@@ -354,7 +394,13 @@ use eframe::egui;
 use std::sync::mpsc::{self, Receiver};
 enum Page {
     Idle,
+    Verify {
+        scope: String,
+        code: Z<String>,
+        replace: bool,
+    },
     Setup {
+        previous: Option<Vec<u8>>,
         scope: String,
         code: Z<String>,
         confirm: Z<String>,
@@ -367,6 +413,10 @@ enum Page {
 }
 #[derive(Default)]
 pub struct Panel {
+    key_state: Option<(String, Result<bool>)>,
+    pub(crate) completed: Option<String>,
+    pub(crate) revision: Option<Receiver<Box<crate::model::Book>>>,
+    request: Option<bool>,
     page: Option<Page>,
     message: String,
     worker: Option<Receiver<Result<&'static str>>>,
@@ -388,7 +438,18 @@ pub(crate) fn pick_save(ext: &str, default: &str) -> Option<std::path::PathBuf> 
     Some(out)
 }
 impl Panel {
+    pub fn setting_up(&self) -> bool {
+        self.request == Some(true) || matches!(self.page, Some(Page::Setup { .. }))
+    }
+    pub fn request(&mut self, save: bool) {
+        self.clear();
+        self.request = Some(save);
+    }
     pub fn clear(&mut self) {
+        self.key_state = None;
+        self.completed = None;
+        self.revision = None;
+        self.request = None;
         self.page = None;
     }
     fn start(
@@ -410,10 +471,10 @@ impl Panel {
         ui: &mut egui::Ui,
         owner: Option<(&str, &str)>,
         book: &crate::model::Book,
+        can_replace: bool,
     ) {
         ui.separator();
-        ui.strong("Encrypted backup · Local preview");
-        ui.label("Save a protected copy of the current book, including notes and embedded images. History and external files are separate. Nothing is uploaded.");
+        use crate::cloud_style as style;
         if let Some(worker) = &self.worker {
             match worker.try_recv() {
                 Ok(result) => self.message = result.unwrap_or_else(|e| e).into(),
@@ -426,7 +487,8 @@ impl Panel {
             self.worker = None;
         }
         let active = owner.map(|(a, w)| scope(a, w));
-        if matches!(&self.page,Some(Page::Setup{scope,..}) if active.as_ref()!=Some(scope)) {
+        if matches!(&self.page,Some(Page::Setup{scope,..}|Page::Verify{scope,..}) if active.as_ref()!=Some(scope))
+        {
             self.clear();
         }
         if !self.message.is_empty() {
@@ -435,8 +497,72 @@ impl Panel {
         let page = self.page.take().unwrap_or(Page::Idle);
         self.page = match page {
             Page::Idle => {
+                let request = self.request.take();
+                let mut setup = false;
+                if let Some(scope) = &active {
+                    if self.key_state.as_ref().map(|x| &x.0) != Some(scope) {
+                        self.key_state = Some((scope.clone(), ready(scope)));
+                    }
+                    let state = self.key_state.as_ref().unwrap().1;
+                    let mut verify = None;
+                    style::card(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(style::title("Protect your manuscripts"));
+                            style::status(
+                                ui,
+                                state == Ok(true),
+                                match state {
+                                    Ok(true) => "Key set up",
+                                    Ok(false) => "Setup needed",
+                                    Err(_) => "Key unavailable",
+                                },
+                            );
+                        });
+                        ui.label("Your recovery key unlocks encrypted backups if you lose access to this computer.");
+                        ui.label("Keep it in a password manager, separate from your backups.");
+                        ui.label(
+                            egui::RichText::new(
+                                "Wordmill cannot recover a lost key. Never send it to anyone.",
+                            )
+                            .color(style::accent(ui))
+                            .strong(),
+                        );
+                        ui.horizontal_wrapped(|ui| match state {
+                            Ok(true) => {
+                                if style::pill(ui, "Verify recovery key", true).clicked() {
+                                    verify = Some(false);
+                                }
+                                if style::pill(ui, "Replace recovery key", false).clicked() {
+                                    verify = Some(true);
+                                }
+                            }
+                            Ok(false) => {
+                                setup = style::pill(ui, "Set up recovery key", true).clicked()
+                            }
+                            Err(e) => {
+                                ui.label(e);
+                                if style::link(ui, "Try again").clicked() {
+                                    self.key_state = None;
+                                }
+                            }
+                        });
+                    });
+                    if let Some(replace) = verify {
+                        self.message.clear();
+                        self.page = Some(Page::Verify {
+                            scope: scope.clone(),
+                            code: Z::default(),
+                            replace,
+                        });
+                        return;
+                    }
+                }
+                style::section(ui, "Local backups");
                 if let Some(scope) = active
-                    && ui.button("Save encrypted backup…").clicked()
+                    && (setup
+                        || request == Some(true)
+                        || self.key_state.as_ref().is_some_and(|s| s.1 == Ok(true))
+                            && style::pill(ui, "Save encrypted backup…", false).clicked())
                 {
                     self.message.clear();
                     match Vault::load(&scope) {
@@ -461,6 +587,7 @@ impl Panel {
                         Ok(None) => match generate() {
                             Ok(code) => {
                                 self.page = Some(Page::Setup {
+                                    previous: None,
                                     scope,
                                     code,
                                     confirm: Z::default(),
@@ -473,7 +600,8 @@ impl Panel {
                         Err(e) => self.message = e.into(),
                     }
                 }
-                if ui.button("Restore a copy with a recovery key…").clicked()
+                if (style::pill(ui, "Restore from a local file…", false).clicked()
+                    || request == Some(false))
                     && let Some(source) = rfd::FileDialog::new()
                         .add_filter("Encrypted Wordmill backup", &["wmbak"])
                         .pick_file()
@@ -488,12 +616,13 @@ impl Panel {
                 }
             }
             Page::Setup {
+                previous,
                 scope,
                 code,
                 mut confirm,
                 mut hidden,
             } => {
-                ui.strong("Save your recovery key");
+                ui.label(style::title("Save your recovery key"));
                 ui.label("Save this key in a password manager, separate from your backups. Anyone with the key and a backup can read that book. Wordmill cannot reset this key. It covers backups made with this workspace key on this device.");
                 if !hidden {
                     ui.add(
@@ -507,13 +636,26 @@ impl Panel {
                 } else {
                     ui.label("Enter the saved key to confirm. Wordmill stores a separate backup key in your system credential store.");
                     secret_field(ui, &mut confirm);
-                    if ui.button("Confirm and enable local backups").clicked() {
+                    if ui
+                        .button(if previous.is_some() {
+                            "Confirm replacement"
+                        } else {
+                            "Confirm recovery key"
+                        })
+                        .clicked()
+                    {
                         if confirm.trim() != code.as_str() {
                             self.message = "Keys do not match. Check the saved key.".into();
                         } else {
-                            match Vault::create(&scope, &code).and_then(|v| v.save(&scope)) {
+                            match Vault::create(&scope, &code)
+                                .and_then(|v| v.save(&scope, previous.as_deref()))
+                            {
                                 Ok(()) => {
-                                    self.message="Key verified. Choose Save encrypted backup to create your first copy.".into();
+                                    self.key_state = None;
+                                    if previous.is_none() {
+                                        self.completed = Some(scope);
+                                    }
+                                    self.message="Key verified. Keep earlier keys for older backups. Manage remote backups in Wordmill Cloud.".into();
                                     return;
                                 }
                                 Err(e) => self.message = e.into(),
@@ -530,10 +672,86 @@ impl Panel {
                     None
                 } else {
                     Some(Page::Setup {
+                        previous,
                         scope,
                         code,
                         confirm,
                         hidden,
+                    })
+                }
+            }
+            Page::Verify {
+                scope,
+                mut code,
+                replace,
+            } => {
+                let mut confirm = false;
+                style::card(ui, |ui| {
+                    ui.label(style::title(if replace {
+                        "Replace your recovery key?"
+                    } else {
+                        "Check your saved key"
+                    }));
+                    if replace {
+                        ui.label("Use a new key for future backups on this device. Keep your old key for earlier copies.");
+                        ui.strong("Enter the current key to continue.");
+                    } else {
+                        ui.label("Wordmill checks the key on this computer. This won’t change your backups.");
+                    }
+                    ui.strong("Recovery key");
+                    secret_field(ui, &mut code);
+                    confirm = style::pill(
+                        ui,
+                        if replace {
+                            "Verify and create replacement"
+                        } else {
+                            "Verify key"
+                        },
+                        true,
+                    )
+                    .clicked();
+                });
+                if confirm {
+                    match Vault::load(&scope) {
+                        Ok(Some(v)) if v.verifies(&code) => {
+                            if !replace {
+                                self.message =
+                                    "Key verified. It matches your current backup key.".into();
+                                return;
+                            }
+                            match generate() {
+                                Ok(next) => {
+                                    self.message.clear();
+                                    self.page = Some(Page::Setup {
+                                        scope,
+                                        previous: Some(v.header),
+                                        code: next,
+                                        confirm: Z::default(),
+                                        hidden: false,
+                                    });
+                                    return;
+                                }
+                                Err(e) => self.message = e.into(),
+                            }
+                        }
+                        Ok(None) => {
+                            self.message = "Set up a recovery key on this device first.".into()
+                        }
+                        Ok(Some(_)) => {
+                            self.message =
+                                "Key did not match. Check the saved key for this device.".into()
+                        }
+                        Err(e) => self.message = e.into(),
+                    }
+                }
+                if ui.button("Cancel").clicked() {
+                    self.message.clear();
+                    None
+                } else {
+                    Some(Page::Verify {
+                        scope,
+                        code,
+                        replace,
                     })
                 }
             }
@@ -550,6 +768,20 @@ impl Panel {
                         });
                         return;
                     }
+                }
+                if can_replace
+                    && ui
+                        .button("Review before replacing open manuscript…")
+                        .clicked()
+                {
+                    let (tx, rx) = mpsc::channel();
+                    self.revision = Some(rx);
+                    self.start(ui.ctx(), move || {
+                        let book = revision(&decrypt(&read_archive(&source)?, &code)?)?;
+                        tx.send(book).map_err(|_| "Restore cancelled.")?;
+                        Ok("Backup verified.")
+                    });
+                    return;
                 }
                 if ui.button("Cancel restore").clicked() {
                     self.message.clear();
@@ -637,6 +869,33 @@ mod tests {
         assert!(unpack(raw).unwrap().1.is_none());
         *encrypted.last_mut().unwrap() ^= 1;
         assert!(decrypt(&encrypted, &code).is_err());
+    }
+    #[test]
+    fn replacement_checks_current_key_and_preserves_old_archive() {
+        let entry =
+            keyring::Entry::new_with_credential(Box::new(keyring::mock::MockCredential::default()));
+        let id = scope("test", "mine");
+        let first = generate().unwrap();
+        let second = generate().unwrap();
+        let old = Vault::create(&id, &first).unwrap();
+        old.write_entry(&id, &entry).unwrap();
+        let bytes = old.encrypt(b"draft").unwrap();
+        assert!(old.verifies(&first) && !old.verifies(&second));
+        let next = Vault::create(&id, &second).unwrap();
+        next.store_if_current(&id, &entry, Some(&old.header))
+            .unwrap();
+        assert!(
+            next.store_if_current(&id, &entry, Some(&old.header))
+                .is_err()
+        );
+        assert!(
+            Vault::read_entry(&id, &entry)
+                .unwrap()
+                .unwrap()
+                .verifies(&second)
+        );
+        assert!(decrypt(&bytes, &second).is_err());
+        assert_eq!(decrypt(&bytes, &first).unwrap().as_slice(), b"draft");
     }
     #[test]
     fn credential_round_trip_is_scoped_and_refuses_replacement() {

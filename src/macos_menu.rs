@@ -13,6 +13,9 @@ pub enum MenuAction {
     Open,
     Save,
     SaveAs,
+    SaveBackup,
+    LocalRestore,
+    CloudRestore,
     Import,
     ImportDocument,
     ExportEpub,
@@ -47,6 +50,9 @@ impl MenuAction {
             "new" => Self::New,
             "open" => Self::Open,
             "save" => Self::Save,
+            "save_backup" => Self::SaveBackup,
+            "restore_local" => Self::LocalRestore,
+            "restore_cloud" => Self::CloudRestore,
             "save_as" => Self::SaveAs,
             "import" => Self::Import,
             "import_document" => Self::ImportDocument,
@@ -90,6 +96,8 @@ impl MenuAction {
 pub struct NativeMenu {
     _menu: Menu,
     undo: MenuItem,
+    save_backup:MenuItem,
+    restore_cloud:MenuItem,
     spell_on: CheckMenuItem,
     grammar_on: CheckMenuItem,
     focus: CheckMenuItem,
@@ -133,6 +141,10 @@ impl NativeMenu {
             &quit,
         ]);
 
+        let save_backup=item("save_backup","Save As Encrypted Backup…",None);
+        let restore_cloud=item("restore_cloud","Cloud Backup…",None);
+        let restore=Submenu::new("Restore",true);
+        let _=restore.append_items(&[&item("restore_local","Backup…",None),&restore_cloud]);
         let file_menu = Submenu::new("File", true);
         let _ = file_menu.append_items(&[
             &item("new", "New", accel(Code::KeyN)),
@@ -144,6 +156,8 @@ impl NativeMenu {
                 "Save As…",
                 Some(Accelerator::new(Some(cmd | Modifiers::SHIFT), Code::KeyS)),
             ),
+            &save_backup,
+            &restore,
             &sep(),
             &item("import_document", "Import Word or ODT document…", None),
             &item("import", "Import outline & notes…", None),
@@ -219,10 +233,14 @@ impl NativeMenu {
         let _ = menu.append_items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &format_menu, &help_menu]);
         menu.init_for_nsapp();
 
-        Self { _menu: menu, undo, spell_on, grammar_on, focus }
+        Self { save_backup,restore_cloud,_menu: menu, undo, spell_on, grammar_on, focus }
     }
 
     /// Reflect app state that can change outside the menu each frame.
+    pub fn backup_access(&self,save:bool,restore:bool){
+        self.save_backup.set_enabled(save);
+        self.restore_cloud.set_enabled(restore);
+    }
     pub fn sync(&self, spell_on: bool, grammar_on: bool, focus: bool, can_undo: bool) {
         self.focus.set_checked(focus);
         self.spell_on.set_checked(spell_on);

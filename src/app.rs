@@ -195,6 +195,7 @@ enum ImportMode {
 
 #[derive(Clone)]
 enum Pending {
+    Manage(PathBuf),
     New,
     Open,
     ImportDocument,
@@ -287,6 +288,7 @@ mod timeline;
 use outline_filter::Filter;
 mod import_export;
 mod preferences;
+mod cloud_settings;
 mod reporting;
 mod updates;
 mod screenshots;
@@ -399,6 +401,7 @@ pub struct App {
     settings_open: bool,
     recorder: crate::provenance::Recorder,
     backups: crate::backups::Backups,
+    cloud_ui: cloud_settings::CloudUi,
     vault: crate::vault::Panel,
     cloud: crate::cloud::Cloud,
     update_check: updates::Check,
@@ -622,6 +625,7 @@ impl App {
             settings_open: false,
             recorder: Default::default(),
             backups: Default::default(),
+            cloud_ui: Default::default(),
             vault: Default::default(),
             cloud: Default::default(),
             update_check: updates::Check::default(),
@@ -744,7 +748,10 @@ impl App {
         if self.settings_open {
             self.settings_window(ctx);
         }
-        if !self.settings_open || self.settings_topic != crate::settings::Topic::Cloud { self.vault.clear(); self.backups.hide(); }
+        self.enrollment_dialog(ctx);
+        self.review_restore(ctx);
+        if !self.settings_open || self.settings_topic != crate::settings::Topic::Security { self.vault.clear(); }
+        if !self.settings_open || self.settings_topic != crate::settings::Topic::Cloud { self.backups.hide(); self.cloud_ui.reset_page(); }
         if self.pdf_open {
             self.pdf_window(ctx);
         }
@@ -838,6 +845,7 @@ impl eframe::App for App {
                 self.native_menu = Some(NativeMenu::new());
             }
             let menu = self.native_menu.as_ref().unwrap();
+            menu.backup_access(!self.launcher && self.cloud.backup_owner().is_some(),self.cloud.backup_session().is_some());
             menu.sync(self.spell_on, self.grammar_on, self.focus.is_some(), !self.undo.is_empty());
             for action in menu.poll() {
                 match action {
@@ -846,6 +854,9 @@ impl eframe::App for App {
                     MenuAction::Save => {
                         self.save(false);
                     }
+                    MenuAction::LocalRestore => self.local_backup_menu(false),
+                    MenuAction::CloudRestore => self.cloud_restore_menu(),
+                    MenuAction::SaveBackup => self.local_backup_menu(true),
                     MenuAction::SaveAs => {
                         self.save(true);
                     }
@@ -993,6 +1004,14 @@ impl eframe::App for App {
                         self.save(true);
                         ui.close();
                     }
+                    if self.cloud.backup_owner().is_some() && ui.button("Save As Encrypted Backup…").clicked(){
+                        self.local_backup_menu(true);
+                        ui.close();
+                    }
+                    ui.menu_button("Restore",|ui|{
+                        if ui.button("Backup…").clicked(){self.local_backup_menu(false);ui.close();}
+                        if self.cloud.backup_session().is_some() && ui.button("Cloud Backup…").clicked(){self.cloud_restore_menu();ui.close();}
+                    });
                     if ui.button("Import Word or ODT document…").clicked() {
                         self.request(&ctx, Pending::ImportDocument);
                         ui.close();

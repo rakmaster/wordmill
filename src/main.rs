@@ -1,6 +1,7 @@
 mod diagnostics;
 mod app;
 mod cloud;
+mod cloud_style;
 mod vault;
 mod provenance;
 mod backups;

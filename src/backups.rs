@@ -120,6 +120,16 @@ impl Access {
         Ok(())
     }
     fn restore(&self, v: &Version, code: &str, out: &Path) -> Result<bool> {
+        vault::cloud_restore(
+            &self.download(v)?,
+            &self.scope,
+            &v.book,
+            &v.object_id,
+            code,
+            out,
+        )
+    }
+    fn download(&self, v: &Version) -> Result<Vec<u8>> {
         let mut buf = Vec::with_capacity(v.bytes);
         for part in 0..v.bytes.div_ceil(CHUNK) {
             let reply = self.request(json!({"op":"get","object":v.object_id,"part":part}))?;
@@ -134,7 +144,7 @@ impl Access {
         if hash(&buf) != v.checksum {
             return Err(INVALID);
         }
-        vault::cloud_restore(&buf, &self.scope, &v.book, &v.object_id, code, out)
+        Ok(buf)
     }
 }
 
@@ -145,6 +155,9 @@ struct State {
     head: Option<String>,
     last: Option<String>,
     pending: Option<(String, String, String)>,
+}
+pub(crate) fn managed(scope: &str, path: &Path, id: &str) -> bool {
+    local(scope, path, id).is_ok_and(|f| f.is_file())
 }
 fn local(scope: &str, path: &Path, id: &str) -> Result<PathBuf> {
     if !valid(id) {
@@ -288,9 +301,12 @@ enum Outcome {
     Saved,
     Versions(Vec<Version>),
     Restored(bool),
+    Revision(Box<Book>, PathBuf),
 }
 #[derive(Default)]
 pub struct Backups {
+    history_requested: bool,
+    pub(crate) revision: Option<(Box<Book>, PathBuf)>,
     scope: Option<String>,
     binding: Option<(String, PathBuf)>,
     current: Option<PathBuf>,
@@ -370,6 +386,8 @@ impl Backups {
         self.changed = true;
     }
     pub fn hide(&mut self) {
+        self.history_requested = false;
+        self.revision = None;
         self.selected = None;
         self.code = Zeroizing::default();
     }
@@ -418,13 +436,15 @@ impl Backups {
                     if self.versions.is_empty() {
                         "No cloud backups."
                     } else {
-                        "Choose a recovery copy or saved version."
+                        ""
                     }
                 }
+                Ok(Outcome::Revision(book,path))=>{self.revision=Some((book,path));"Backup verified."}
                 Ok(Outcome::Restored(true)) => "Restored the book and encrypted writing history. Enable recording in this workspace to continue.",
                 Ok(Outcome::Restored(false)) => "Verified and restored a new local copy.",
                 Ok(Outcome::Saved) => {
                     self.versions.clear();
+                    self.history_requested=false;
                     if self.changed {
                         "Backup saved. More changes are pending."
                     } else {
@@ -459,6 +479,64 @@ impl Backups {
         self.next = Some(Instant::now() + Duration::from_secs(300));
         self.start(ctx, move || sync(a, path, id, cache))
     }
+    pub fn disable(&mut self, book: &mut Book, cache: PathBuf) -> Result<()> {
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(cache.with_extension("lock"));
+        if !lock.as_ref().is_ok_and(|f| f.try_lock().is_ok()) {
+            return Err("Wait for the current backup to finish.");
+        }
+        if fs::remove_file(&cache).is_ok() {
+            let _ = fs::remove_file(cache.with_extension("pending"));
+            if let Ok(files) = versions(&cache) {
+                for file in files {
+                    let _ = fs::remove_file(file);
+                }
+            }
+            book.backup_series = None;
+            self.current = None;
+            self.binding = None;
+            self.changed = false;
+            self.status = "Stopped. Existing Cloud copies follow the retention policy.".into();
+        } else {
+            return Err(STORAGE);
+        }
+        Ok(())
+    }
+    pub fn stop(&mut self, scope: &str, path: &Path, book: &mut Book) -> Result<()> {
+        if let Some(id) = &book.backup_series {
+            let cache = local(scope, path, id)?;
+            if cache.exists() {
+                self.disable(book, cache)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn enable(&mut self, a: &Access, path: &Path, book: &mut Book) -> Result<()> {
+        if !a.write {
+            return Err("Check your subscription before turning on backups.");
+        }
+        if let Some(id) = &book.backup_series
+            && local(&a.scope, path, id)?.exists()
+        {
+            return Ok(());
+        }
+
+        if !vault::ready(&a.scope)? {
+            return Err("Open Security & Recovery to set up your recovery key first.");
+        }
+        let id = vault::new_id()?;
+        save_state(&local(&a.scope, path, &id)?, &State::default())?;
+        self.current = Some(local(&a.scope, path, &id)?);
+        self.binding = Some((id.clone(), path.to_owned()));
+        book.backup_series = Some(id);
+        self.next = None;
+        self.changed = false;
+        self.status = "Save this book to start backups.".into();
+        Ok(())
+    }
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -466,11 +544,10 @@ impl Backups {
         book: &mut Book,
         path: Option<&Path>,
         dirty: &mut bool,
+        only_book: bool,
     ) {
         let Some(a) = access else { return };
-        ui.separator();
-        ui.strong("Cloud backups · Private sandbox");
-        ui.label("Copies include available writing history for this workspace. Wordmill encrypts both on this device. Keep your recovery key. One rolling recovery copy and up to 10 versions you save in Versions per book. Restore for 30 days after coverage ends.");
+        use crate::cloud_style as style;
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
@@ -481,92 +558,91 @@ impl Backups {
         if self.changed && self.next.is_some() {
             ui.weak("Changes pending. Wordmill retries while this book is open.");
         }
-        if let Some(path) = path {
-            if let Some(cache) = book
-                .backup_series
-                .as_deref()
-                .and_then(|id| local(&a.scope, path, id).ok())
-                .filter(|c| c.exists())
-            {
-                if let Some(id) = &book.backup_series {
-                    ui.label(format!("This book · {}", &id[..8]));
-                }
-                if a.write {
-                    ui.label("Automatic backups on. Saved changes update one recovery copy every five minutes while the book is open. Versions → Save version keeps a separate copy.");
-                    if ui.button("Back up saved changes now").clicked() {
-                        self.next = None;
-                        self.changed = true;
-                    }
-                } else {
-                    ui.label("Automatic backups paused. Check your subscription.");
-                }
-                if ui.button("Stop automatic backups").clicked() {
-                    let lock = fs::OpenOptions::new()
-                        .create(true)
-                        .truncate(false)
-                        .write(true)
-                        .open(cache.with_extension("lock"));
-                    if !lock.as_ref().is_ok_and(|f| f.try_lock().is_ok()) {
-                        self.status = "Wait for the current backup to finish.".into();
-                        return;
-                    }
-                    if fs::remove_file(&cache).is_ok() {
-                        let _ = fs::remove_file(cache.with_extension("pending"));
-                        if let Ok(files) = versions(&cache) {
-                            for file in files {
-                                let _ = fs::remove_file(file);
-                            }
-                        }
-                        book.backup_series = None;
-                        *dirty = true;
-                        self.status =
-                            "Stopped. Existing Cloud copies follow the retention policy.".into();
-                    } else {
-                        self.status = STORAGE.into()
-                    }
-                }
-            } else if a.write {
-                ui.label("Off for this book. Enabling adds a random backup ID to the book. Saving sends an encrypted snapshot. Use synthetic books only.");
-                if ui
-                    .button("Enable automatic backups for this book")
-                    .clicked()
+        if only_book {
+            if let Some(path) = path {
+                if let Some(cache) = book
+                    .backup_series
+                    .as_deref()
+                    .and_then(|id| local(&a.scope, path, id).ok())
+                    .filter(|c| c.exists())
                 {
-                    let enable = || -> Result<String> {
-                        if !vault::ready(&a.scope)? {
-                            return Err(
-                                "Use Save encrypted backup below to set up your recovery key first.",
-                            );
-                        }
-                        let id = vault::new_id()?;
-                        save_state(&local(&a.scope, path, &id)?, &State::default())?;
-                        Ok(id)
-                    };
-                    match enable() {
-                        Ok(id) => {
-                            self.binding = Some((id.clone(), path.to_owned()));
-                            book.backup_series = Some(id);
-                            *dirty = true;
-                            self.current = local(
-                                &a.scope,
-                                path,
-                                book.backup_series.as_deref().unwrap_or_default(),
-                            )
-                            .ok();
+                    if style::card(ui, |ui| {
+                        let clicked = style::row(
+                            ui,
+                            "Remote backups",
+                            a.write,
+                            if a.write {
+                                "Saved changes update one encrypted recovery copy."
+                            } else {
+                                "Paused. Check your subscription."
+                            },
+                            "Turn off remote backups",
+                        );
+                        if a.write && style::link(ui, "Back up saved changes now").clicked() {
                             self.next = None;
-                            self.changed = false;
-                            self.status = "Save your book to start backups.".into()
+                            self.changed = true;
                         }
-                        Err(e) => self.status = e.into(),
+                        clicked
+                    }) {
+                        match self.disable(book, cache) {
+                            Ok(()) => *dirty = true,
+                            Err(e) => self.status = e.into(),
+                        }
+                    }
+                } else if a.write {
+                    if style::card(ui, |ui| {
+                        style::row(
+                            ui,
+                            "Remote backups",
+                            false,
+                            "New saves stay local. Earlier Cloud copies follow your retention period.",
+                            "Turn on remote backups",
+                        )
+                    }) {
+                        match self.enable(&a, path, book) {
+                            Ok(()) => *dirty = true,
+                            Err(e) => self.status = e.into(),
+                        }
                     }
                 }
+            } else {
+                ui.weak("Save this book locally before enabling automatic backups.");
             }
-        } else {
-            ui.weak("Save this book locally before enabling automatic backups.");
         }
-        if ui.button("List workspace backups").clicked() {
+        let mut refresh = false;
+        ui.horizontal_wrapped(|ui| {
+            style::section(ui, "Cloud backup history");
+            refresh = style::link(
+                ui,
+                if self.versions.is_empty() {
+                    "Load backups ›"
+                } else {
+                    "Refresh"
+                },
+            )
+            .clicked();
+        });
+        ui.weak("One rolling copy and up to ten saved versions. Restore for 30 days after coverage ends.");
+        // Load once when opening an enrolled book. A failed request must
+        // wait for an explicit retry instead of polling on each frame.
+        let load = only_book
+            && book.backup_series.is_some()
+            && !self.history_requested
+            && self.versions.is_empty()
+            && self.selected.is_none();
+        if refresh || load {
             self.hide();
+            self.history_requested = true;
             self.start(ui.ctx(), move || a.list().map(Outcome::Versions));
             return;
+        }
+        if only_book
+            && self
+                .selected
+                .as_ref()
+                .is_some_and(|v| Some(&v.book) != book.backup_series.as_ref())
+        {
+            self.hide();
         }
         if let Some(v) = self.selected.clone() {
             ui.label(format!(
@@ -585,30 +661,76 @@ impl Backups {
                 });
                 return;
             }
+            if let Some(path) = path
+                && book.backup_series.as_ref() == Some(&v.book)
+                && ui
+                    .button("Review before replacing open manuscript…")
+                    .clicked()
+            {
+                let path = path.to_owned();
+                let code = std::mem::take(&mut self.code);
+                self.hide();
+                self.start(ui.ctx(), move || {
+                    let revision = vault::cloud_revision(
+                        &a.download(&v)?,
+                        &a.scope,
+                        &v.book,
+                        &v.object_id,
+                        &code,
+                    )?;
+                    Ok(Outcome::Revision(revision, path))
+                });
+                return;
+            }
             if ui.button("Cancel restore").clicked() {
                 self.hide()
             }
         } else {
-            for v in &self.versions {
-                if ui
-                    .button(format!(
-                        "{} · {} · {} · {} KiB",
-                        if v.author_version {
-                            "Saved version"
-                        } else {
-                            "Recovery copy"
-                        },
-                        &v.book[..8],
-                        v.committed,
-                        v.bytes.div_ceil(1024)
-                    ))
-                    .clicked()
-                {
-                    self.selected = Some(v.clone());
-                }
-                if let Some(deadline) = &v.purge {
-                    ui.weak(format!("Restore before {deadline}"));
-                }
+            let entries = self
+                .versions
+                .iter()
+                .filter(|v| !only_book || Some(&v.book) == book.backup_series.as_ref());
+            if entries.clone().next().is_some() {
+                style::card(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, w) in [("Backup", 160.), ("Saved", 210.), ("Size", 85.)] {
+                            style::cell(ui, w, |ui| {
+                                ui.strong(label);
+                            });
+                        }
+                    });
+                    for v in entries {
+                        ui.push_id(&v.object_id, |ui| {
+                            ui.separator();
+                            ui.horizontal_wrapped(|ui| {
+                                style::cell(ui, 160., |ui| {
+                                    ui.strong(if v.author_version {
+                                        "Saved version"
+                                    } else {
+                                        "Recovery copy"
+                                    });
+                                });
+                                style::cell(ui, 210., |ui| {
+                                    ui.label(style::date(&v.committed));
+                                });
+                                style::cell(ui, 85., |ui| {
+                                    ui.label(format!("{} KiB", v.bytes.div_ceil(1024)));
+                                });
+                                if style::pill(ui, "Restore…", false).clicked() {
+                                    self.selected = Some(v.clone());
+                                }
+                            });
+                            if !only_book {
+                                ui.weak(format!("Book {}", &v.book[..8]));
+                            }
+                            if let Some(deadline) = &v.purge {
+                                ui.weak(format!("Restore before {}", style::date(deadline)));
+                            }
+                        });
+                    }
+                });
+            } else if only_book && !self.versions.is_empty() {
+                ui.weak("No copies for this book. Check Restore from Cloud for older copies.");
             }
         }
     }

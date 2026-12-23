@@ -12,6 +12,13 @@ below when it changes.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-23
+
+### Added
+
+- **Optional Wordmill Cloud.** Choose encrypted remote backups and writing provenance independently when saving a new book. Change either choice later in Settings → Wordmill Cloud. Ordinary writing and manuscript export remain free.
+- **Security & Recovery.** Verify your saved key or replace it for future backups on this computer. Keep previous keys for older copies.
+
 ## [0.12.1] - 2026-12-18
 
 ### Added
@@ -602,7 +609,8 @@ The original app, as Novelist. Not tagged.
 - Book-wide find and replace.
 - Markdown and plain-text import and export.
 
-[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/rakmaster/wordmill/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/rakmaster/wordmill/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/rakmaster/wordmill/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/rakmaster/wordmill/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/rakmaster/wordmill/compare/v0.10.3...v0.11.0
