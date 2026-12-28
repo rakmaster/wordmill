@@ -336,7 +336,7 @@ impl App {
                 style::card(ui,|ui|{
                     ui.checkbox(&mut self.cloud_ui.record,egui::RichText::new("Record book provenance").size(16.).strong());
                     ui.label(if self.cloud.witness_access().is_some(){
-                        "Record revisions from now on. In book settings, turn on Manuscript Witness to give an agent or publisher independently dated checkpoints."
+                        "Wordmill records revisions on this device. For independently signed checkpoints, turn on Manuscript Witness separately in book settings."
                     }else{"Record revisions from this point forward. Earlier writing can’t be added later."});
                 });
             }
@@ -663,6 +663,7 @@ mod tests {
         let active = render(&mut app);
         assert!(active.contains("Managed manuscripts") && active.contains("Registered devices"));
         assert!(!active.contains("Explore Wordmill Cloud"));
+        assert!(active.contains("Disconnect ↗"));
         let dir = tempfile::tempdir().unwrap();
         app.path = Some(dir.path().join("book.novel"));
         app.cloud_ui.manage();
@@ -678,6 +679,8 @@ mod tests {
                 < recording.find("Remote backups").unwrap()
         );
         assert!(!recording.contains("Last signed checkpoint"));
+        assert!(recording.contains("Automatic checkpoints off"));
+        assert!(recording.contains("Wordmill is recording locally"));
         app.perform(&ctx, super::super::Pending::New);
         assert!(app.cloud_ui.prompt.is_some());
         assert!(!app.cloud_ui.record && !app.cloud_ui.backup);
@@ -685,7 +688,8 @@ mod tests {
         let prompt = render(&mut app);
         assert!(
             prompt.contains("Encrypted remote backups")
-                && prompt.contains("Record book provenance"),
+                && prompt.contains("Record book provenance")
+                && prompt.contains("turn on Manuscript Witness separately"),
             "{prompt}"
         );
         app.cloud = Default::default();

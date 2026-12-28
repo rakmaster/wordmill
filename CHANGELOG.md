@@ -12,11 +12,12 @@ below when it changes.
 
 ## [Unreleased]
 
-## [0.13.0] - 2026-12-23
+## [0.13.0] - 2026-12-28
 
 ### Added
 
 - **Optional Wordmill Cloud.** Choose encrypted remote backups and writing provenance independently when saving a new book. Change either choice later in Settings → Wordmill Cloud. Ordinary writing and manuscript export remain free.
+- **Manuscript Witness.** Record revisions on your device, then optionally request independently signed checkpoints to share with agents and publishers. Only a digital fingerprint of the draft is sent for signing.
 - **Security & Recovery.** Verify your saved key or replace it for future backups on this computer. Keep previous keys for older copies.
 
 ## [0.12.1] - 2026-12-18
