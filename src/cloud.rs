@@ -650,7 +650,7 @@ impl Cloud {
                             ));
                             ui.label(format!("Last connected {when}"));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                                if style::pill(ui,"Disable access ↗",false).on_hover_text("Choose this device ID on the Cloud website to confirm.").clicked(){
+                                if style::pill(ui,"Disconnect ↗",false).on_hover_text("On the Cloud website, find this device ID and choose Disconnect. Local files stay on the device.").clicked(){
                                     ui.ctx().open_url(egui::OpenUrl::new_tab("https://cloud.wordmill.app/account.html#computers"));
                                 }
                             });

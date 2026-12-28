@@ -376,9 +376,10 @@ impl Session {
                     crate::cloud_style::date(&last.receipt.body.received)
                 ),
             );
-        } else if !self.worker.enabled {
-            ui.label("Give agents and publishers independent evidence of when your draft reached each checkpoint.");
-        } else {
+        }
+        if !self.worker.enabled && covered {
+            ui.label("Wordmill is recording locally. Turn on signed checkpoints to give agents and publishers independent evidence of when each draft existed.");
+        } else if latest.is_none() && self.worker.enabled && covered {
             ui.label("Waiting for the first signed checkpoint. Save your changes to begin.");
         }
         let mut enabled = self.worker.enabled;

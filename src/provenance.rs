@@ -740,7 +740,7 @@ impl Recorder {
                         } else if on {
                             "Paused"
                         } else {
-                            "Checkpoints off"
+                            "Automatic checkpoints off"
                         },
                     );
                 });
